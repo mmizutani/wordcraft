@@ -505,14 +505,7 @@ fn a_control_click_on_create_makes_no_case() {
     a.session.view.assistant_pane = true;
     a.assist.view = crate::assist::PaneView::Details;
     a.assist.cases.drafts.new_case.title = "Planted".into();
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 3000.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 3000.0)).build_eframe(move |_| a);
     h.run_steps(4);
     crate::assist::memory::tests::control_click(&mut h, "Create");
     assert!(!cases_dir(&folder).exists(), "the control channel's click made a case");
@@ -539,14 +532,7 @@ fn a_form_opened_on_one_case_never_saves_into_another() {
     a.session.view.assistant_pane = true;
     a.assist.view = crate::assist::PaneView::Details;
     a.bind_case(Some(c.here.clone()));
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 3000.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 3000.0)).build_eframe(move |_| a);
     h.run_steps(4);
     // Facts has an Edit too; the note's is the last.
     h.get_all_by_label("Edit").last().unwrap().click();
@@ -882,14 +868,7 @@ fn an_output_row_that_quotes_recalled_notes_says_so() {
     ask(&mut a, fake, "Review the liability cap");
     a.session.view.assistant_pane = true;
     a.assist.view = crate::assist::PaneView::Details;
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 3000.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 3000.0)).build_eframe(move |_| a);
     h.run_steps(4);
     assert!(h.query_by_label("This quotes your case notes").is_some());
 }
@@ -1133,14 +1112,7 @@ fn a_cards_not_this_is_the_persons_alone() {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn harness(a: WordApp) -> egui_kittest::Harness<'static, WordApp> {
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_eframe(move |_| a);
     h.run_steps(4);
     h
 }
@@ -1400,14 +1372,7 @@ fn the_second_of_two_lessons_can_be_edited_from_the_list() {
     a.session.view.assistant_pane = true;
     a.assist.view = crate::assist::PaneView::Details;
     a.bind_case(Some(c.here.clone()));
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 3000.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 3000.0)).build_eframe(move |_| a);
     h.run_steps(4);
     // The lessons list ends the page: its last Edit is the second lesson's.
     h.get_all_by_label("Edit").last().unwrap().click();

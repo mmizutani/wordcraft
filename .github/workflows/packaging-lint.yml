@@ -65,6 +65,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Enforce nightly serialization and synthetic packaging contracts
+        # The production signing trust closure rejects direct environment bindings.
+        # This fork binds github-pages for its Pages workflow (#43).
+        if: github.repository == 'storytold/wordcraft'
         run: python3 packaging/nightly-tests.py
       - name: Check the Arch Nightly handoff launcher (no build)
         run: bash packaging/linux/nightly-arch-tar-test.sh

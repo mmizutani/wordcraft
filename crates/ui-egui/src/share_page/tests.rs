@@ -19,14 +19,7 @@ fn window(lobby: &Lobby) -> WordApp {
 
 /// The window on File › Share, drawn.
 fn harness(a: WordApp) -> egui_kittest::Harness<'static, WordApp> {
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1100.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1100.0)).build_eframe(move |_| a);
     h.state_mut().run("file.share", json!({})).unwrap();
     h.run_steps(4);
     h

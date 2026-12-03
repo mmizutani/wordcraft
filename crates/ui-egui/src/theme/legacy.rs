@@ -519,7 +519,9 @@ pub fn add_fallback_faces(fonts: &mut FontDefinitions, faces: &[Arc<wordcraft_fo
         let mut data = FontData::from_owned(f.data().to_vec());
         data.index = f.index();
         fonts.font_data.insert(name.clone(), Arc::new(data));
-        for fam in [FontFamily::Proportional, FontFamily::Name("medium".into()), FontFamily::Name("semibold".into())] {
+        for fam in
+            [FontFamily::Proportional, FontFamily::Name(craft::ui::fonts::SEMIBOLD.into()), FontFamily::Name(craft::ui::fonts::SEMIBOLD.into())]
+        {
             if let Some(v) = fonts.families.get_mut(&fam) {
                 v.push(name.clone());
             }
@@ -580,16 +582,16 @@ pub fn font_definitions() -> FontDefinitions {
         m.insert(0, "Mono".into());
     }
     fonts.families.insert(FontFamily::Name("medium".into()), vec!["InterMedium".into(), "Inter".into(), "SourceSans".into()]);
-    fonts.families.insert(FontFamily::Name("semibold".into()), vec!["InterSemiBold".into(), "Inter".into(), "SourceSans".into()]);
+    fonts.families.insert(FontFamily::Name(craft::ui::fonts::SEMIBOLD.into()), vec!["InterSemiBold".into(), "Inter".into(), "SourceSans".into()]);
     // Symbols and emoji fall back to egui's defaults (kept in the families).
     fonts
 }
 
 pub fn medium(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("medium".into()))
+    FontId::new(size, FontFamily::Name(craft::ui::fonts::SEMIBOLD.into()))
 }
 pub fn semibold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("semibold".into()))
+    FontId::new(size, FontFamily::Name(craft::ui::fonts::SEMIBOLD.into()))
 }
 pub fn regular(size: f32) -> FontId {
     FontId::proportional(size)
@@ -1025,7 +1027,7 @@ mod tests {
         assert!(super::faces_for_preedit("report", &[], super::caption_char_covered, lookup).is_empty(), "Latin needs nothing");
         let mut defs = super::font_definitions();
         super::add_fallback_faces(&mut defs, &got);
-        let semi = &defs.families[&egui::FontFamily::Name("semibold".into())];
+        let semi = &defs.families[&egui::FontFamily::Name(craft::ui::fonts::SEMIBOLD.into())];
         assert!(semi.iter().any(|n| n.starts_with("fallback ")), "the caption is painted with semibold");
     }
 

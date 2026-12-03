@@ -72,6 +72,16 @@ pub fn page_input(app: &mut WordApp, inputs: &[EditorInput], pass: &ToolPass, ct
         if app.windows.shown() != window {
             break;
         }
+        if matches!(
+            e,
+            EditorInput::Edit(EditCommand::Cut | EditCommand::Paste)
+                | EditorInput::Text(_)
+                | EditorInput::ImeCommit
+                | EditorInput::DeleteSurrounding { .. }
+        ) || matches!(e, EditorInput::Preedit { text, .. } if !text.is_empty())
+        {
+            app.canvas.follow = None;
+        }
         if stale_composition(app, e, &mut batch) {
             continue;
         }

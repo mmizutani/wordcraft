@@ -297,14 +297,7 @@ mod tests {
         let lobby = Lobby::default();
         let mut a = WordApp::new(Session::new(Document::from_text(text)), Services::default()).with_lobby(lobby.clone());
         a.session.author = "Minoru".into();
-        let h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            a,
-        );
+        let h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(move |_| a);
         (h, lobby)
     }
 

@@ -185,98 +185,7 @@ impl WordApp {
         }
         // Web: saving and exporting become downloads.
         if self.browser_saves() && matches!(id, "file.save" | "file.saveAs" | "file.exportPdf" | "file.exportPng") {
-            let name = params.get("path").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| self.web_save_name(id));
-            // Inspect only the suffix bytes: no full-name allocation or UTF-8 slicing.
-            let has_pdf_suffix = name.as_bytes().last_chunk::<4>().is_some_and(|suffix| suffix.eq_ignore_ascii_case(b".pdf"));
-            let name = if id == "file.exportPdf" && !has_pdf_suffix { format!("{name}.pdf") } else { name };
-            let cloud_copy = id == "file.saveAs" && self.cloud_saves_current();
-            if cloud_copy
-                && params
-                    .get("password")
-                    .is_some_and(|p| !p.is_null() && (!wordcraft_engine::io::can_encrypt(&name) || p.as_str().is_none_or(str::is_empty)))
-            {
-                return Err(tl!("Choose a file format that supports encryption and enter a non-empty password.").into());
-            }
-            // A save with a password encrypts this and later saves (`file.save`'s `password`).
-            if !cloud_copy
-                && matches!(id, "file.save" | "file.saveAs")
-                && let Some(pw) = params.get("password").filter(|v| !v.is_null())
-            {
-                if !wordcraft_engine::io::can_encrypt(&name) || pw.as_str().is_none_or(str::is_empty) {
-                    return Err("only Word documents (.docx, .docm, .dotx, .dotm) and OpenDocument text files (.odt, .ott) can be saved with a password, and it can't be empty".into());
-                }
-                self.session.run("file.encrypt", &json!({"password": pw})).map_err(|e| e.to_string())?;
-            }
-            // Like a failed native save, a failed serialization or delivery keeps the save stamps.
-            let dirty_before = self.session.dirty;
-            let before_stamp = (
-                self.session.doc.settings.zoom,
-                self.session.doc.core.last_modified_by.clone(),
-                self.session.doc.core.created.clone(),
-                self.session.doc.core.modified.clone(),
-                self.session.doc.core.revision,
-            );
-            // A save is a save, download or not: advance the revision and modified stamp (#262).
-            if !cloud_copy && matches!(id, "file.save" | "file.saveAs") {
-                self.session.stamp_save();
-            }
-            // Word documents are encrypted with the document's password, if it has one.
-            let password = if matches!(id, "file.save" | "file.saveAs") {
-                params.get("password").and_then(Value::as_str).or_else(|| self.session.password.as_ref().map(wordcraft_engine::Password::as_str))
-            } else {
-                None
-            };
-            let opts = wordcraft_engine::cmd::file::export_options(&self.session, &params);
-            let bytes = match wordcraft_engine::io::save_bytes_with(&name, &self.session.doc, password, &opts) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    (
-                        self.session.doc.settings.zoom,
-                        self.session.doc.core.last_modified_by,
-                        self.session.doc.core.created,
-                        self.session.doc.core.modified,
-                        self.session.doc.core.revision,
-                    ) = before_stamp;
-                    return Err(error);
-                }
-            };
-            // An export is a copy, and so is a save in a format that doesn't keep everything (a
-            // page image, plain text): the document itself still has unsaved changes.
-            let marked_saved = !cloud_copy && matches!(id, "file.save" | "file.saveAs") && keeps_everything(&name);
-            // The ticket's answer may be a failure: what the save stamped is put back then (`settle_saves`).
-            let undo_stamp: Option<Box<dyn FnOnce(&mut wordcraft_engine::Session)>> = matches!(id, "file.save" | "file.saveAs").then(|| {
-                let dirty = dirty_before;
-                Box::new(move |session: &mut wordcraft_engine::Session| {
-                    (
-                        session.doc.settings.zoom,
-                        session.doc.core.last_modified_by,
-                        session.doc.core.created,
-                        session.doc.core.modified,
-                        session.doc.core.revision,
-                    ) = before_stamp;
-                    session.dirty = dirty;
-                }) as Box<dyn FnOnce(&mut wordcraft_engine::Session)>
-            });
-            // Save As tells the host page the document is now this file, which it only is when the
-            // save marks it saved. A Save under a name the page never sent (an untitled document,
-            // an imported .doc saved as .docx) is a new file too, never an overwrite.
-            let opened_name = self.session.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string());
-            let new_file = id == "file.saveAs" || opened_name.as_deref() != Some(name.as_str());
-            let len = bytes.len();
-            // PLAN: assumed `self.host.files()` is the app's `craft::host::Files`.
-            let request = PickRequest::save("document").file_name(name.clone()).save_as(marked_saved && new_file);
-            let ticket = self.host.files().save(request, bytes);
-            if marked_saved {
-                self.session.dirty = false;
-                // PLAN(shell-w8): `settle_saves` sets `session.path` when the answer's `records_file()` is true (S-L159).
-            }
-            // The browser's picker writes the file later (#1315): until it says how that went
-            // (`settle_saves` reads the ticket), the document's save isn't confirmed.
-            let document = self.session.document_id();
-            let rev = self.session.rev();
-            let pending = ticket.0;
-            self.saves_in_flight.push(SaveInFlight { ticket, name: name.clone(), document, marked_saved, rev, undo_stamp });
-            return Ok(json!({"downloaded": name, "bytes": len, "pendingSave": pending}));
+            return self.execute_web_save(id, &params);
         }
         let document = self.session.document_id();
         let body_epoch = self.session.ime_body_epoch();
@@ -393,6 +302,101 @@ impl WordApp {
             }
             _ => {}
         }
+    }
+
+    fn execute_web_save(&mut self, id: &str, params: &Value) -> Result<Value, String> {
+        let name = params.get("path").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| self.web_save_name(id));
+        // Inspect only the suffix bytes: no full-name allocation or UTF-8 slicing.
+        let has_pdf_suffix = name.as_bytes().last_chunk::<4>().is_some_and(|suffix| suffix.eq_ignore_ascii_case(b".pdf"));
+        let name = if id == "file.exportPdf" && !has_pdf_suffix { format!("{name}.pdf") } else { name };
+        let cloud_copy = id == "file.saveAs" && self.cloud_saves_current();
+        if cloud_copy
+            && params
+                .get("password")
+                .is_some_and(|p| !p.is_null() && (!wordcraft_engine::io::can_encrypt(&name) || p.as_str().is_none_or(str::is_empty)))
+        {
+            return Err(tl!("Choose a file format that supports encryption and enter a non-empty password.").into());
+        }
+        // A save with a password encrypts this and later saves (`file.save`'s `password`).
+        if !cloud_copy
+            && matches!(id, "file.save" | "file.saveAs")
+            && let Some(pw) = params.get("password").filter(|v| !v.is_null())
+        {
+            if !wordcraft_engine::io::can_encrypt(&name) || pw.as_str().is_none_or(str::is_empty) {
+                return Err("only Word documents (.docx, .docm, .dotx, .dotm) and OpenDocument text files (.odt, .ott) can be saved with a password, and it can't be empty".into());
+            }
+            self.session.run("file.encrypt", &json!({"password": pw})).map_err(|e| e.to_string())?;
+        }
+        // Like a failed native save, a failed serialization or delivery keeps the save stamps.
+        let dirty_before = self.session.dirty;
+        let before_stamp = (
+            self.session.doc.settings.zoom,
+            self.session.doc.core.last_modified_by.clone(),
+            self.session.doc.core.created.clone(),
+            self.session.doc.core.modified.clone(),
+            self.session.doc.core.revision,
+        );
+        // A save is a save, download or not: advance the revision and modified stamp (#262).
+        if !cloud_copy && matches!(id, "file.save" | "file.saveAs") {
+            self.session.stamp_save();
+        }
+        // Word documents are encrypted with the document's password, if it has one.
+        let password = if matches!(id, "file.save" | "file.saveAs") {
+            params.get("password").and_then(Value::as_str).or_else(|| self.session.password.as_ref().map(wordcraft_engine::Password::as_str))
+        } else {
+            None
+        };
+        let opts = wordcraft_engine::cmd::file::export_options(&self.session, params);
+        let bytes = match wordcraft_engine::io::save_bytes_with(&name, &self.session.doc, password, &opts) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                (
+                    self.session.doc.settings.zoom,
+                    self.session.doc.core.last_modified_by,
+                    self.session.doc.core.created,
+                    self.session.doc.core.modified,
+                    self.session.doc.core.revision,
+                ) = before_stamp;
+                return Err(error);
+            }
+        };
+        // An export is a copy, and so is a save in a format that doesn't keep everything (a
+        // page image, plain text): the document itself still has unsaved changes.
+        let marked_saved = !cloud_copy && matches!(id, "file.save" | "file.saveAs") && keeps_everything(&name);
+        // The ticket's answer may be a failure: what the save stamped is put back then (`settle_saves`).
+        let undo_stamp: Option<Box<dyn FnOnce(&mut wordcraft_engine::Session)>> = matches!(id, "file.save" | "file.saveAs").then(|| {
+            let dirty = dirty_before;
+            Box::new(move |session: &mut wordcraft_engine::Session| {
+                (
+                    session.doc.settings.zoom,
+                    session.doc.core.last_modified_by,
+                    session.doc.core.created,
+                    session.doc.core.modified,
+                    session.doc.core.revision,
+                ) = before_stamp;
+                session.dirty = dirty;
+            }) as Box<dyn FnOnce(&mut wordcraft_engine::Session)>
+        });
+        // Save As tells the host page the document is now this file, which it only is when the
+        // save marks it saved. A Save under a name the page never sent (an untitled document,
+        // an imported .doc saved as .docx) is a new file too, never an overwrite.
+        let opened_name = self.session.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string());
+        let new_file = id == "file.saveAs" || opened_name.as_deref() != Some(name.as_str());
+        let len = bytes.len();
+        // PLAN: assumed `self.host.files()` is the app's `craft::host::Files`.
+        let request = PickRequest::save("document").file_name(name.clone()).save_as(marked_saved && new_file);
+        let ticket = self.host.files().save(request, bytes);
+        if marked_saved {
+            self.session.dirty = false;
+            // PLAN(shell-w8): `settle_saves` sets `session.path` when the answer's `records_file()` is true (S-L159).
+        }
+        // The browser's picker writes the file later (#1315): until it says how that went
+        // (`settle_saves` reads the ticket), the document's save isn't confirmed.
+        let document = self.session.document_id();
+        let rev = self.session.rev();
+        let pending = ticket.0;
+        self.saves_in_flight.push(SaveInFlight { ticket, name: name.clone(), document, marked_saved, rev, undo_stamp });
+        Ok(json!({"downloaded": name, "bytes": len, "pendingSave": pending}))
     }
 
     /// User commands can ask for a supported Save As target or an opening password (#55).

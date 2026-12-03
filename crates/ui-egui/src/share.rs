@@ -1171,14 +1171,10 @@ mod tests {
     #[test]
     fn frames_bring_in_what_agents_change() {
         let lobby = Lobby::default();
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            window(&lobby),
-        );
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe({
+            let app = window(&lobby);
+            move |_| app
+        });
         h.run_steps(2);
         result(h.state_mut(), "room.share", json!({}));
         let key = result(h.state_mut(), "room.invite", json!({"name": "Writer", "role": "editor"}))["key"].as_str().unwrap().to_string();

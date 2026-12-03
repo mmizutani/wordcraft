@@ -8,7 +8,8 @@ use craft_opc::Rels;
 use craft_xml::Local;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::ResolveResult;
-use wordcraft_doc::{Block, BlockId, Document, StoryRef};
+use wordcraft_doc::para::NoteKind;
+use wordcraft_doc::{Block, BlockId, Document, InlineObject, PartKind, StoryRef};
 
 use crate::DocxError;
 
@@ -26,6 +27,12 @@ enum Story {
     Body,
     Comment(u32),
     Part(u32),
+}
+
+enum Scope {
+    Single(Story),
+    Comments,
+    Notes { tag: &'static [u8], parts: Vec<u32> },
 }
 
 struct Tag {
@@ -67,11 +74,15 @@ fn hex(value: &[u8], max: usize) -> Option<u64> {
     u64::from_str_radix(std::str::from_utf8(value).ok()?, 16).ok().filter(|&n| n != 0)
 }
 
-fn scan(xml: &[u8], story: Option<Story>) -> Result<((usize, usize), StoryTags), DocxError> {
+fn scan(xml: &[u8], scope: &Scope) -> Result<((usize, usize), StoryTags), DocxError> {
     let mut reader = quick_xml::reader::NsReader::from_reader(xml);
     let mut out = BTreeMap::<_, Vec<_>>::new();
     let mut root = None;
-    let mut comment = None;
+    let mut active = match scope {
+        Scope::Single(story) => Some(*story),
+        _ => None,
+    };
+    let mut next_note = 0;
     let mut text_boxes = 0usize;
     let mut count = 0;
     loop {
@@ -100,11 +111,25 @@ fn scan(xml: &[u8], story: Option<Story>) -> Result<((usize, usize), StoryTags),
                         (matches!(ns, ResolveResult::Bound(ns) if ns.as_ref() == namespace) && local.as_ref() == name).then_some(a.value)
                     })
                 };
-                if story.is_none() && local == b"comment" && start {
-                    comment = attr(W, b"id").or_else(|| attr(STRICT_W, b"id")).and_then(|s| std::str::from_utf8(&s).ok()?.parse().ok());
+                match scope {
+                    Scope::Comments if local == b"comment" && start => {
+                        active = attr(W, b"id")
+                            .or_else(|| attr(STRICT_W, b"id"))
+                            .and_then(|s| std::str::from_utf8(&s).ok()?.parse().ok())
+                            .map(Story::Comment);
+                    }
+                    Scope::Notes { tag, parts } if local == *tag => {
+                        let kind = attr(W, b"type").or_else(|| attr(STRICT_W, b"type"));
+                        let id = attr(W, b"id").or_else(|| attr(STRICT_W, b"id")).and_then(|s| std::str::from_utf8(&s).ok()?.parse::<i64>().ok());
+                        if kind.is_none_or(|kind| kind.as_ref() == b"normal") && id.is_some() {
+                            active = start.then(|| parts.get(next_note).copied()).flatten().map(Story::Part);
+                            next_note += 1;
+                        }
+                    }
+                    _ => {}
                 }
                 if matches!(local, b"p" | b"tbl")
-                    && let Some(story) = story.or_else(|| comment.map(Story::Comment))
+                    && let Some(story) = active
                 {
                     count += 1;
                     if count > MAX_BLOCKS {
@@ -121,13 +146,17 @@ fn scan(xml: &[u8], story: Option<Story>) -> Result<((usize, usize), StoryTags),
                 if matches!(&ns, ResolveResult::Bound(ns) if [W, STRICT_W].contains(&ns.as_ref())) {
                     match local.as_ref() {
                         b"txbxContent" => text_boxes = text_boxes.saturating_sub(1),
-                        b"comment" => comment = None,
+                        b"comment" if matches!(scope, Scope::Comments) => active = None,
+                        local if matches!(scope, Scope::Notes { tag, .. } if *tag == local) => active = None,
                         _ => {}
                     }
                 }
             }
             _ => {}
         }
+    }
+    if matches!(scope, Scope::Notes { parts, .. } if next_note != parts.len()) {
+        out.clear();
     }
     Ok((root.unwrap_or_default(), out))
 }
@@ -161,7 +190,7 @@ fn relationships(archive: &mut Archive<'_>, part: &str) -> Rels {
     read_part(archive, &name).ok().flatten().map_or_else(Rels::default, |xml| Rels::parse(&xml, part))
 }
 
-fn header_footer_parts(body: &[u8], rels: &Rels, doc: &Document, selected: &mut BTreeMap<String, Option<Story>>) {
+fn header_footer_parts(body: &[u8], rels: &Rels, doc: &Document, selected: &mut BTreeMap<String, Scope>) {
     if rels.first("header").is_none() && rels.first("footer").is_none() {
         return;
     }
@@ -186,20 +215,49 @@ fn header_footer_parts(body: &[u8], rels: &Rels, doc: &Document, selected: &mut 
                     && !rel.external
                     && rel.kind() == kind
                 {
-                    selected.entry(rel.target.clone()).or_insert(Some(Story::Part(part)));
+                    selected.entry(rel.target.clone()).or_insert(Scope::Single(Story::Part(part)));
                 }
             }
         }
     }
 }
 
+/// The writer numbers the notes by first reference. The reader makes their
+/// stories in file order. An unmatched note part is left to the shared codec.
+fn note_parts(doc: &Document, part_kind: PartKind, note_kind: NoteKind, writing: bool) -> Vec<u32> {
+    let ids: Vec<_> = doc.parts.iter().filter_map(|(&id, p)| (p.kind == part_kind).then_some(id)).collect();
+    if !writing || ids.is_empty() {
+        return ids;
+    }
+    let mut seen = HashSet::new();
+    let mut references = Vec::new();
+    doc.each_block(&mut |story, _, b| {
+        if story == StoryRef::Body
+            && let Some(p) = b.as_para()
+        {
+            for obj in &p.objects {
+                if let InlineObject::NoteRef { kind, id, .. } = obj
+                    && *kind == note_kind
+                    && seen.insert(*id)
+                {
+                    references.push(*id);
+                }
+            }
+        }
+    });
+    if ids.len() != references.len() || !ids.iter().all(|id| seen.contains(id)) {
+        return Vec::new();
+    }
+    references
+}
+
 struct StoryParts {
     main: String,
     body: Option<Vec<u8>>,
-    names: BTreeMap<String, Option<Story>>,
+    names: BTreeMap<String, Scope>,
 }
 
-fn parts(archive: &mut Archive<'_>, doc: &Document) -> Result<StoryParts, DocxError> {
+fn parts(archive: &mut Archive<'_>, doc: &Document, writing: bool) -> Result<StoryParts, DocxError> {
     let root = relationships(archive, "");
     let main = root.first("officeDocument").filter(|r| !r.external).map_or(BODY, |r| r.target.as_str());
     let body = read_part(archive, main)?;
@@ -207,12 +265,23 @@ fn parts(archive: &mut Archive<'_>, doc: &Document) -> Result<StoryParts, DocxEr
     let mut selected = BTreeMap::new();
     let comments = rels.first("comments").filter(|r| !r.external).map_or(COMMENTS, |r| r.target.as_str());
     if !doc.comments.is_empty() {
-        selected.insert(comments.to_owned(), None);
+        selected.insert(comments.to_owned(), Scope::Comments);
     }
     if let Some(xml) = &body {
         header_footer_parts(xml, &rels, doc, &mut selected);
     }
-    selected.insert(main.to_owned(), Some(Story::Body));
+    for (kind, tag, part, note) in [
+        ("footnotes", b"footnote".as_slice(), PartKind::Footnote, NoteKind::Footnote),
+        ("endnotes", b"endnote".as_slice(), PartKind::Endnote, NoteKind::Endnote),
+    ] {
+        if let Some(rel) = rels.first(kind).filter(|rel| !rel.external) {
+            let parts = note_parts(doc, part, note, writing);
+            if !parts.is_empty() {
+                selected.insert(rel.target.clone(), Scope::Notes { tag, parts });
+            }
+        }
+    }
+    selected.insert(main.to_owned(), Scope::Single(Story::Body));
     Ok(StoryParts { main: main.to_owned(), body, names: selected })
 }
 
@@ -222,14 +291,14 @@ pub(super) fn read(bytes: &[u8], doc: &mut Document) -> Result<(), DocxError> {
     let blocks = stories(doc);
     let mut ids = doc.block_ids();
     let mut changed = false;
-    let Ok(StoryParts { main, mut body, names }) = parts(&mut archive, doc) else { return Ok(()) };
+    let Ok(StoryParts { main, mut body, names }) = parts(&mut archive, doc, false) else { return Ok(()) };
     for (name, story) in names {
         let xml = if name == main { body.take() } else { read_part(&mut archive, &name).ok().flatten() };
         let Some(xml) = xml else { continue };
         if !xml.windows(6).any(|w| w == b"paraId") && !xml.windows(7).any(|w| w == b"blockId") {
             continue;
         }
-        let Ok((_, tags)) = scan(&xml, story) else { continue };
+        let Ok((_, tags)) = scan(&xml, &story) else { continue };
         for (story, tags) in tags {
             if let Some(blocks) = blocks.get(&story).filter(|blocks| matching(&tags, blocks)) {
                 for (tag, (index, _, _)) in tags.iter().zip(blocks) {
@@ -290,12 +359,12 @@ pub(super) fn write(bytes: Vec<u8>, doc: &Document) -> Result<Vec<u8>, DocxError
     }
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).map_err(zip_error)?;
     let mut occupied = HashSet::new();
-    let StoryParts { main, mut body, names } = parts(&mut archive, doc)?;
+    let StoryParts { main, mut body, names } = parts(&mut archive, doc, true)?;
     let mut scanned = BTreeMap::new();
     for (name, story) in names {
         let xml = if name == main { body.take() } else { read_part(&mut archive, &name)? };
         let Some(xml) = xml else { continue };
-        let (root, tags) = scan(&xml, story)?;
+        let (root, tags) = scan(&xml, &story)?;
         occupied.extend(tags.values().flatten().filter_map(|tag| tag.short));
         scanned.insert(name, (xml, root, tags));
     }

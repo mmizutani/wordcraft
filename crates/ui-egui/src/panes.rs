@@ -181,7 +181,11 @@ fn pane_body(app: &mut WordApp, ui: &mut Ui, pane: Pane) {
         Pane::RestrictEditing => crate::restrict_pane::show(app, ui),
         Pane::Proofing => crate::proofing_pane::show(app, ui),
         Pane::Comments => comments(app, ui),
-        Pane::Assistant => assistant::assistant(app, ui),
+        Pane::Assistant => {
+            let measuring = craft::ui::runtime::measure::active(ui.ctx());
+            // Keep raw widgets out of the real controls' IDs and input while sizing the pane.
+            ui.push_id(("assistant-body", measuring), |ui| ui.add_enabled_ui(!measuring, |ui| assistant::assistant(app, ui)));
+        }
     }
 }
 

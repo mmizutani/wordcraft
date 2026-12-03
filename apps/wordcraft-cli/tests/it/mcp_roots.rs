@@ -1,7 +1,6 @@
 //! Shared rule 18 (#7124): `wordcraft-cli mcp` refuses to start without both
-//! `--automation-read-root` and `--automation-write-root`, refuses `--connect` while the desktop
-//! app doesn't confine its control channel (#3695, #5819), and with both roots refuses files
-//! outside them, through the real binary.
+//! `--automation-read-root` and `--automation-write-root` in headless mode, refuses
+//! `--connect` without an explicit room invite, and enforces roots through the real binary.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -53,6 +52,7 @@ fn mcp(args: &[String], lines: &[Value]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_wordcraft-cli"))
         .arg("mcp")
         .args(args)
+        .env_remove("WORDCRAFT_CONTROL_KEY")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -100,15 +100,14 @@ fn mcp_refuses_to_start_without_both_roots() {
 }
 
 #[test]
-fn mcp_connect_is_refused_until_the_app_confines_its_control_channel() {
+fn mcp_connect_requires_an_explicit_room_invite() {
     let folders = Folders::new("connect");
     let base = folders.0.clone();
     let (read, write) = (s(&base.join("in")), s(&base.join("out")));
-    let why = ["--connect", "#3695", "#5819"];
-    refused_at_start(&["--connect".into(), "127.0.0.1:9".into()], &why);
+    refused_at_start(&["--connect".into(), "127.0.0.1:9".into()], &["--connect", "WORDCRAFT_CONTROL_KEY"]);
     refused_at_start(
         &["--connect".into(), "127.0.0.1:9".into(), "--automation-read-root".into(), read, "--automation-write-root".into(), write],
-        &why,
+        &["--connect", "file grants"],
     );
 }
 

@@ -249,7 +249,7 @@ fn delete_the_record_removes_it_and_deleting_the_case_runs_off_the_frame() {
     a.bind_case(Some(c.a.clone()));
     ask(&mut a, Fake::new().then(vec![Step::Say("Noted.".into())]), "Read it");
     settle(&mut a);
-    frames_until(&mut a, "a line", |_| !records(&folder, &c.a).is_empty());
+    frames_until(&mut a, "the turn line", |_| records(&folder, &c.a).iter().any(|r| matches!(r, Record::Turn { .. })));
     let shelf = Shelf::at(&folder.0);
     assert_eq!(wordcraft_assist::cases::search_log(&shelf, &c.a, "Read it", 10).unwrap().hits.len(), 1);
     a.run("assist.memory.case.recordDelete", json!({})).unwrap();

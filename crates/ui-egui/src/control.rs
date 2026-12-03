@@ -19,7 +19,6 @@
 //! the active one. Without `doc` they work on the active document.
 
 mod handler;
-mod screenshots;
 
 pub use craft::automation::control::ControlRequest;
 pub(crate) use handler::{close_refused, close_refused_for};

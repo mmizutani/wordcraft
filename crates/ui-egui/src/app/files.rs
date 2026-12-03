@@ -174,6 +174,9 @@ impl WordApp {
         let Some(scope) = self.closing.as_ref().map(|c| c.guard.scope()) else { return };
         if scope == CloseScope::Quit {
             let _ = self.show_guard_document(doc);
+            if self.shows_shared_document() {
+                self.stop_sharing();
+            }
             if self.session.documents().len() <= 1 {
                 self.session.discard_recovery_copy();
             } else {
@@ -193,6 +196,9 @@ impl WordApp {
     fn finish_closing(&mut self) -> Result<Value, String> {
         let Some(closing) = self.closing.take() else { return Ok(json!({"done": false})) };
         if closing.guard.scope() == CloseScope::Quit {
+            if self.stop_sharing_to_quit() {
+                return Ok(self.ask_before_quit());
+            }
             self.quit_requested = true;
             return Ok(json!({"quit": true}));
         }
@@ -236,8 +242,8 @@ impl WordApp {
         }
     }
 
-    pub(crate) fn cancel_cloud_close(&mut self) {
-        if self.closing.as_ref().is_some_and(|c| matches!(c.then.as_str(), "ui.cloudOpen" | "ui.cloudApply")) {
+    pub(crate) fn cancel_cloud_close(&mut self, held: bool) {
+        if held || self.closing.as_ref().is_some_and(|c| matches!(c.then.as_str(), "ui.cloudOpen" | "ui.cloudApply")) {
             self.cancel_closing();
         }
     }
@@ -402,7 +408,13 @@ impl WordApp {
     /// whose save failed. Returns `message`.
     pub(crate) fn prompt_again(&mut self, message: String) -> String {
         self.status(message.clone());
-        let step = self.with_guard(|g| g.retry_after_failure());
+        let prompt = self.closing.as_mut().and_then(|c| c.prompt.take().map(|id| (c.window, c.document, id)));
+        let step = if let Some((window, document, id)) = prompt {
+            self.close_prompt(window, id);
+            GuardStep::Ask(document)
+        } else {
+            self.with_guard(|g| g.retry_after_failure())
+        };
         if self.closing.is_some()
             && let Err(e) = self.drive_guard(step, Some(message.clone()))
         {

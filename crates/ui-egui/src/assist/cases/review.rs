@@ -254,14 +254,7 @@ mod tests {
         a.assist_with(Box::new(fake));
         a.session.view.assistant_pane = true;
         a.assist.view = crate::assist::PaneView::Details;
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 3000.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            a,
-        );
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 3000.0)).build_eframe(move |_| a);
         h.run_steps(4);
         assert_eq!(h.state_mut().execute("assist.memory.case.review", json!({})), Err(crate::assist::memory::YOURS.to_string()), "a script's");
         crate::assist::memory::tests::control_click(&mut h, "Review this case");

@@ -409,7 +409,7 @@ fn saving_before_apply_cannot_reopen_an_older_revision_of_the_same_cloud_documen
 
 #[test]
 fn late_cloud_open_resumes_after_the_save_changes_dialog_uses_a_local_picker() {
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT as _, Queryable};
 
     let (mut app, requests, _, _) = app();
     let files = Arc::new(ScriptedFiles::held().in_browser());
@@ -430,7 +430,7 @@ fn late_cloud_open_resumes_after_the_save_changes_dialog_uses_a_local_picker() {
         app,
     );
     crate::test_harness::frames(&mut ui, 4);
-    ui.get_by_label("Save").click();
+    ui.query_all_by_label("Save").find(|node| !node.accesskit_node().is_hidden()).expect("the visible Save Changes button").click();
     crate::test_harness::frames(&mut ui, 2);
     files.answer(Picked::Downloaded("local.docx".into()));
     ui.state_mut().settle_saves();

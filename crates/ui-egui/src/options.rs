@@ -13,6 +13,7 @@ use craft::ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
 use craft::ui::layout_components::Row;
 use craft::ui::list::{List, ListRow};
 use craft::ui::patterns::preferences::{GroupSpec, PageSpec, PrefValue, PreferencesModel, PreferencesPage, RowKind, RowSpec};
+use craft::ui::pickers::Select;
 use craft::ui::runtime::env::{LengthUnits, UnitKind, Units};
 use craft::ui::runtime::memory::Remember;
 #[cfg(not(target_arch = "wasm32"))]
@@ -741,12 +742,15 @@ impl PreferencesModel for OptionsModel<'_> {
     }
 
     fn custom_page(&mut self, ui: &mut Ui, page: &str) -> bool {
-        match page {
-            "agents" => agents(self.app, ui),
-            "account" => account(self.app, ui),
-            "assistant" => assistant(self.app, ui),
-            _ => {}
-        }
+        let measuring = craft::ui::runtime::measure::active(ui.ctx());
+        ui.push_id(("fork-options", page, measuring), |ui| {
+            ui.add_enabled_ui(!measuring, |ui| match page {
+                "agents" => agents(self.app, ui),
+                "account" => account(self.app, ui),
+                "assistant" => assistant(self.app, ui),
+                _ => {}
+            })
+        });
         false
     }
 
@@ -1141,13 +1145,15 @@ fn assistant(app: &mut WordApp, ui: &mut Ui) {
     let role = app.session.prefs.assistant.default_role();
     ui.horizontal(|ui| {
         let label = ui.label(tl!("Assistants join as:"));
-        let combo = egui::ComboBox::from_id_salt("assistant_default_role").selected_text(tl!(role_label(role))).width(220.0).show_ui(ui, |ui| {
-            for r in AssistantPrefs::ROLES {
-                if ui.selectable_label(r == role, tl!(role_label(r))).clicked() {
-                    let _ = app.run("assist.defaultRole", json!({"value": r.name()}));
-                }
-            }
-        });
+        let index = AssistantPrefs::ROLES.iter().position(|r| *r == role).unwrap_or_default();
+        let choices: Vec<_> = AssistantPrefs::ROLES.iter().enumerate().map(|(i, r)| Entry::new(i, tl!(role_label(*r)))).collect();
+        let combo = Select::new(tl!("Assistants join as"), Bind::given(index), &choices).id_salt("assistant_default_role").show(ui);
+        if !craft::ui::runtime::measure::active(ui.ctx())
+            && !ui.is_sizing_pass()
+            && let Some(role) = combo.value().and_then(|i| AssistantPrefs::ROLES.get(*i))
+        {
+            let _ = app.run("assist.defaultRole", json!({"value": role.name()}));
+        }
         combo.response.labelled_by(label.id);
     });
     note(ui, role_note(role));

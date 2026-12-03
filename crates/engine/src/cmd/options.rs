@@ -80,6 +80,21 @@ fn words_param(v: &Value, k: &str) -> Result<Vec<String>, CmdError> {
     Ok(out)
 }
 
+/// Validate the saved locale choice before any setting is changed.
+fn region_param(v: &Value) -> Result<Option<Option<String>>, CmdError> {
+    Ok(match v.get("region") {
+        None | Some(Value::Null) => None,
+        // `auto` (or an empty tag) forgets the choice: the system's region again.
+        Some(Value::String(t)) if t.trim().is_empty() || t.trim().eq_ignore_ascii_case("auto") => Some(None),
+        // Kept as the tag (normalised, short), so it is saved and read back as chosen.
+        Some(Value::String(t)) => {
+            let r = wordcraft_geom::Region::from_tag(t);
+            Some(Some(if r.territory.is_empty() { r.language } else { format!("{}-{}", r.language, r.territory) }))
+        }
+        Some(_) => return Err(CmdError::Params("`region` must be a locale tag like pl-PL, or auto".into())),
+    })
+}
+
 /// Open File › Options (or change settings programmatically via `file.options`).
 fn options(s: &mut Session, v: &Value) -> CmdResult {
     let pane = match p::str(v, "pane") {
@@ -107,17 +122,7 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
                 .map_err(|_| CmdError::Params("`units` is one of inches, centimeters, millimeters, points, picas, auto".into()))?,
         )),
     };
-    let region = match v.get("region") {
-        None | Some(Value::Null) => None,
-        // `auto` (or an empty tag) forgets the choice: the system's region again.
-        Some(Value::String(t)) if t.trim().is_empty() || t.trim().eq_ignore_ascii_case("auto") => Some(None),
-        // Kept as the tag (normalised, short), so it is saved and read back as chosen.
-        Some(Value::String(t)) => {
-            let r = wordcraft_geom::Region::from_tag(t);
-            Some(Some(if r.territory.is_empty() { r.language } else { format!("{}-{}", r.language, r.territory) }))
-        }
-        Some(_) => return Err(CmdError::Params("`region` must be a locale tag like pl-PL, or auto".into())),
-    };
+    let region = region_param(v)?;
     let folder = match v.get("dictionariesFolder") {
         None | Some(Value::Null) => None,
         Some(Value::String(f)) => Some(folder_setting("dictionariesFolder", f, false)?),

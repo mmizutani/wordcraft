@@ -134,9 +134,9 @@ impl State {
 impl WordApp {
     pub(crate) fn cancel_cloud_navigation(&mut self) {
         self.cloud.opening = None;
-        self.cloud.held = None;
+        let held = self.cloud.held.take().is_some();
         // The picker still reports its write; only its obsolete cloud navigation is canceled.
-        self.cancel_cloud_close();
+        self.cancel_cloud_close(held);
     }
 
     pub(crate) fn cloud_command(&mut self, id: &str, params: &Value) -> Option<Result<Value, String>> {
