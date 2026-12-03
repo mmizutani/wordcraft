@@ -78,6 +78,13 @@ jobs:
         env:
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
           CRAFT_FONTS_REQUIRED: "1"
+          # Pages rejects any file over 100 MB. The release profile (level 3, thin LTO) has made a
+          # 124 MB .wasm since the upstream sync of 2026-12-03: the shared UI framework's generic
+          # code is instantiated once per widget type. Level `s` with fat LTO gives 69 MB and keeps
+          # opening, layout, export and typing within about 12% of the release profile. `z` would
+          # give 60 MB but makes typing about 75% slower and the others 25-35% slower.
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+          CARGO_PROFILE_RELEASE_LTO: fat
         run: packaging/web/package.sh
       - name: Unpack the zip into the Pages site
         run: |
@@ -90,7 +97,8 @@ jobs:
           # .htaccess (Apache only) isn't published; _headers is, and Pages ignores it.
           ls -la "$RUNNER_TEMP/site"
           du -sh "$RUNNER_TEMP/site"
-          # Pages rejects files over 100 MB. The .wasm with craft-fonts is about 60 MB.
+          # Pages rejects files over 100 MB. The .wasm is about 69 MB with the size profile the
+          # build step sets.
           big=$(find "$RUNNER_TEMP/site" -type f -size +95M)
           if [ -n "$big" ]; then
             echo "::error::over GitHub Pages' 100 MB file limit (or close to it): $big"
