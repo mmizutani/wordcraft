@@ -623,10 +623,8 @@ fn model_menus(app: &mut WordApp, ui: &mut Ui, t: &Tokens, menus: &Menus, busy: 
             }
             entry
         }));
-        let combo = Select::new(tl!("Model"), Bind::given(menus.chosen_model.clone()), &choices)
-            .id_salt("assistant_model")
-            .unlisted_label(shown)
-            .show(ui);
+        let combo =
+            Select::new(tl!("Model"), Bind::given(menus.chosen_model.clone()), &choices).id_salt("assistant_model").unlisted_label(shown).show(ui);
         if !craft::ui::runtime::measure::active(ui.ctx())
             && !ui.is_sizing_pass()
             && let Some(id) = combo.value()
@@ -653,9 +651,7 @@ fn model_menus(app: &mut WordApp, ui: &mut Ui, t: &Tokens, menus: &Menus, busy: 
         }));
         let selected = menus.efforts.iter().find(|row| menus.effort.as_deref() == Some(row.id.as_str()));
         let selected = selected.filter(|row| !row.is_default).map(|row| row.id.clone());
-        let combo = Select::new(tl!("Effort"), Bind::given(selected), &choices)
-            .id_salt("assistant_effort")
-            .show(ui);
+        let combo = Select::new(tl!("Effort"), Bind::given(selected), &choices).id_salt("assistant_effort").show(ui);
         if !craft::ui::runtime::measure::active(ui.ctx())
             && !ui.is_sizing_pass()
             && let Some(level) = combo.value()

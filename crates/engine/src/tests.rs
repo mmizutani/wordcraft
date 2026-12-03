@@ -4336,7 +4336,7 @@ fn a_navigated_style_change_can_be_resolved_at_its_anchor() {
 /// resolve them all.
 #[test]
 fn a_navigated_style_change_is_resolved_alone() {
-    for (command, accept) in [("review.accept", true), ("review.reject", false)] {
+    for (command, accept) in [("review.accept", true), ("review.reject", false), ("review.acceptAndNext", true), ("review.rejectAndNext", false)] {
         let mut s = s();
         run(&mut s, "document.setText", json!({"text": "body"}));
         run(&mut s, "review.trackChanges", json!({"value": true}));
@@ -7417,7 +7417,6 @@ fn scratch_dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn tiny_png() -> Vec<u8> {
     wordcraft_geom::picture::encode_format(
         &image::DynamicImage::from(image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 30, 30, 255])).clone()),
