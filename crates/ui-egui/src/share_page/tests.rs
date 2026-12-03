@@ -163,14 +163,7 @@ fn share_opens_the_share_page() {
     assert!(a.ui.backstage);
     assert_eq!(a.ui.backstage_page, "share");
     a.run("ui.backstage", json!({"value": false})).unwrap();
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(move |_| a);
     h.run_steps(3);
     h.get_by_role_and_label(A11y::Button, "Share").click();
     h.run_steps(2);

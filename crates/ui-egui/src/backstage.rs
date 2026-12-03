@@ -243,7 +243,7 @@ fn page_body(ui: &mut Ui, app: &mut WordApp, page: &str) {
             Text::new(label("Save to Cloud")).role(TypeRole::Heading).show(ui);
             crate::cloud::show_save(app, ui);
         }
-        "share" => crate::share_page::page(app, ui),
+        "share" => crate::widgets::legacy_body(ui, "share-page", |ui| crate::share_page::page(app, ui)),
         "saveAs" => pages::save_as(ui, app),
         "info" => pages::info(ui, app),
         "recover" => pages::recovery(ui, app),

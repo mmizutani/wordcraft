@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use craft::automation::control::{ControlRequest, Reply};
@@ -260,6 +261,28 @@ fn open_dialogs(_app: &WordApp) -> Value {
     json!([])
 }
 
+/// Keep the original WordCraft input names and modifier spelling for scripts.
+fn input_aliases<'a>(method: &'a str, params: &'a Value) -> (&'a str, Cow<'a, Value>) {
+    let press = method == "ui.press";
+    let legacy_modifier = matches!(method, "ui.click" | "ui.press" | "ui.move" | "ui.drag" | "ui.wheel" | "ui.key") && params.get("cmd").is_some();
+    let method = match method {
+        "ui.press" => "ui.click",
+        "ui.text" => "ui.type",
+        method => method,
+    };
+    if !(press || legacy_modifier) {
+        return (method, Cow::Borrowed(params));
+    }
+    let Some(mut fields) = params.as_object().cloned() else { return (method, Cow::Borrowed(params)) };
+    if press {
+        fields.insert("hold".into(), Value::Bool(true));
+    }
+    if let Some(command) = fields.remove("cmd") {
+        fields.entry("command".to_owned()).or_insert(command);
+    }
+    (method, Cow::Owned(Value::Object(fields)))
+}
+
 /// The input and dialog methods the control library implements.
 fn library_method(app: &mut WordApp, ctx: &egui::Context, req: &ControlRequest) -> Option<Reply> {
     #[cfg(not(target_arch = "wasm32"))]
@@ -270,7 +293,8 @@ fn library_method(app: &mut WordApp, ctx: &egui::Context, req: &ControlRequest) 
     let viewport = app.active_viewport();
     let canvas = &app.canvas;
     let map = |page: usize, p: egui::Pos2| page_point_on_screen(canvas, page, p);
-    match input_method(&req.method, &req.params, &host, viewport, &map)? {
+    let (method, params) = input_aliases(&req.method, &req.params);
+    match input_method(method, &params, &host, viewport, &map)? {
         Ok(()) => Some(Reply::AfterInput),
         Err(e) => Some(err(e)),
     }
@@ -289,7 +313,9 @@ fn click_text(app: &mut WordApp, ctx: &egui::Context, p: &Value) -> Reply {
     click.insert("x".into(), json!(pos.x));
     click.insert("y".into(), json!(pos.y));
     click.insert("coordinates".into(), json!("screen"));
-    match input_method("ui.click", &Value::Object(click), &WindowHost::of(ctx), app.active_viewport(), &|_: usize, _: egui::Pos2| None) {
+    let click = Value::Object(click);
+    let (method, params) = input_aliases("ui.click", &click);
+    match input_method(method, &params, &WindowHost::of(ctx), app.active_viewport(), &|_: usize, _: egui::Pos2| None) {
         Some(Ok(())) => ok(json!({"screen": [pos.x, pos.y]})),
         Some(Err(e)) => err(e),
         None => err("ui.click is not available"),

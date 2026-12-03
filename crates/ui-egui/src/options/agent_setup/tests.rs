@@ -23,14 +23,7 @@ fn harness(dir: Option<&Path>) -> egui_kittest::Harness<'static, WordApp> {
     let services = Services { settings_dir: dir.map(Path::to_path_buf), ..Services::default() };
     let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), services);
     a.run("file.options", json!({"pane": "assistant"})).unwrap();
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1400.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1400.0)).build_eframe(move |_| a);
     h.run_steps(4);
     h
 }
@@ -276,9 +269,7 @@ fn faked_for(h: &mut egui_kittest::Harness<'static, WordApp>, method: &str, para
     let (req, _rx) = crate::control::ControlRequest::new(method, params);
     let ctx = h.ctx.clone();
     assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), craft::automation::control::Reply::AfterInput), "{method} is queued");
-    for _ in 0..steps {
-        crate::test_harness::frame(h);
-    }
+    h.run_steps(steps);
 }
 
 /// The value of the custom agent's first variable, as the page holds it.
