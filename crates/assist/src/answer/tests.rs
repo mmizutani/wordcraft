@@ -234,6 +234,17 @@ fn a_table_past_a_document_s_limits_keeps_all_its_words() {
 }
 
 #[test]
+fn nested_and_escaped_tables_keep_their_words() {
+    for text in ["> | a | b |\n> |---|---|\n> | c | d | extra |\n", "| a | b |\n|---|---|\n| c \\| d | e | hidden |\n"] {
+        let formatted = format(text, false);
+        let shown = words(&formatted);
+        assert!(shown.contains("extra") || shown.contains("hidden"), "{formatted:?}");
+    }
+    let f = format("| a | b |\n|---|---|\n| c \\| d | e |\n", false);
+    assert!(!f.blocks.is_empty() && f.rest.is_empty(), "{f:?}");
+}
+
+#[test]
 fn prose_after_a_closed_code_block_is_read_on_its_own_as_it_arrives() {
     let f = format("```\na\n\nb\n```\nNext", true);
     assert_eq!(f.blocks, [Block::Code("a\n\nb".into()), Block::Para(vec![Span { text: "Next".into(), ..Span::default() }])]);

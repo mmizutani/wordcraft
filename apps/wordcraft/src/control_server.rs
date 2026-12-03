@@ -1,9 +1,9 @@
 //! Loopback JSON-lines control server: one request per line, one reply per line.
 //! This is the transport the MCP server (`wordcraft-cli mcp --connect`) wraps.
 //!
-//! Every request needs the window's key (`docs/control-protocol.md`, Keys): once the port is
-//! bound, the app writes a random key to `<settings>/control-key.<instance>` (mode 0600) and
-//! removes the file when the window closes. A connection whose first request carries the key of
+//! Owners authenticate using the shared token/challenge protocol; legacy requests may carry
+//! the owner key directly. The generated token lives in `<settings>/control-key.<instance>`
+//! (mode 0600) until the window closes. A connection whose first request carries the key of
 //! an invite to the document the window shares (`room.invite`) gets its holder's own copy of it
 //! instead, which answers the rest of the connection on its thread
 //! (`wordcraft_engine::room::hosted`); the window never sees those requests.
@@ -12,13 +12,14 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
+use craft::automation::args::ControlOptions;
+use craft::automation::control::ControlRequest;
 use serde_json::{Value, json};
 use wordcraft_engine::room::{Lobby, Replica, hosted};
-use wordcraft_ui_egui::ControlRequest;
 
 /// Longer request lines are refused (and the connection closed).
 const MAX_LINE: usize = 1 << 20;
@@ -58,32 +59,45 @@ impl Drop for Admission {
     }
 }
 
-/// The key file of a running control server; [`KeyFile::remove`] it when the window closes.
-pub struct KeyFile(PathBuf);
+/// A running control server. [`Control::shut_down`] it when the window closes.
+pub struct Control {
+    /// Tells the accept loop to stop when the window closes.
+    stopped: Arc<AtomicBool>,
+    addr: std::net::SocketAddr,
+    /// The default token file this run wrote; a token file the user supplied is never removed.
+    created: Option<PathBuf>,
+}
 
-impl KeyFile {
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-    pub fn remove(&self) {
-        let _ = std::fs::remove_file(&self.0);
+impl Control {
+    /// Stop accepting connections and remove the token file this run wrote, if any.
+    pub fn shut_down(self) {
+        let Self { stopped, addr, created } = self;
+        stopped.store(true, Ordering::Release);
+        // Wake the blocked accept so the listener is dropped and its port is freed.
+        let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(100));
+        remove(created.as_deref());
     }
 }
 
-/// Bind `127.0.0.1:port`, write the key file into `settings` and serve; participants with a
-/// key join the room `lobby` opens. `None` when the port cannot be bound, there is no random key
-/// or the accept thread cannot start (the control channel is off); the key file is `None` when it
-/// could not be written (requests with the window's key are then refused).
-pub fn start(port: u16, ctx: egui::Context, settings: Option<&Path>, lobby: Lobby) -> Option<(Receiver<ControlRequest>, Option<KeyFile>)> {
-    start_with(port, ctx, settings, move |listener, ctx, key| serve_on(listener, ctx, key, FIRST_REQUEST, lobby))
+fn remove(path: Option<&Path>) {
+    if let Some(path) = path {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
-fn start_with(
+/// Bind `127.0.0.1:port`, settle the token and serve. `None` when the port cannot be bound or
+/// the token cannot be set up (the control channel is off); a taken port leaves no token file.
+///
+/// With no token and no token file in `options`, the token is kept in the default file for
+/// `port` in `settings`; a file left by a run that did not exit cleanly is replaced. Without a
+/// settings folder a fresh token is generated and reported by the log.
+pub fn start(
+    options: &ControlOptions,
     port: u16,
     ctx: egui::Context,
     settings: Option<&Path>,
-    serve: impl FnOnce(TcpListener, egui::Context, String) -> std::io::Result<Receiver<ControlRequest>>,
-) -> Option<(Receiver<ControlRequest>, Option<KeyFile>)> {
+    lobby: Lobby,
+) -> Option<(Receiver<ControlRequest>, Control)> {
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => l,
         Err(e) => {
@@ -91,66 +105,40 @@ fn start_with(
             return None;
         }
     };
-    let key = match random_key() {
-        Ok(k) => k,
+    let created = settings.filter(|_| options.token.is_none() && options.token_file.is_none()).map(|dir| wordcraft_control_key::key_path(dir, port));
+    // The port was free, so no other run owns a file left here.
+    remove(created.as_deref());
+    let effective = ControlOptions { token_file: created.clone().or_else(|| options.token_file.clone()), ..options.clone() };
+    let token = match effective.server_token() {
+        Ok(t) => t,
         Err(e) => {
-            log::error!("control server off: no random key ({e})");
+            remove(created.as_deref());
+            log::error!("control server off: {e}");
             return None;
         }
     };
-    let key_file = match settings {
-        Some(dir) => {
-            let p = wordcraft_control_key::key_path(dir, port);
-            match write_key_file(&p, &key) {
-                Ok(()) => Some(KeyFile(p)),
-                Err(e) => {
-                    log::error!("control key file not written ({e}): requests will be refused");
-                    None
-                }
-            }
+    let notice = effective.token_notice(&token);
+    let addr = listener.local_addr().ok()?;
+    let stopped = Arc::new(AtomicBool::new(false));
+    match serve_with_shutdown(
+        listener,
+        ctx,
+        token,
+        Limits { first: FIRST_REQUEST, wait: REPLY_WAIT, max_unauthenticated: MAX_UNAUTHENTICATED },
+        lobby,
+        stopped.clone(),
+        |accept| std::thread::Builder::new().name("control-accept".into()).spawn(accept).map(|_| ()),
+    ) {
+        Ok(rx) => {
+            log::info!("control server listening on {}, {notice}", addr);
+            Some((rx, Control { stopped, addr, created }))
         }
-        None => {
-            log::error!("no settings folder for the control key file: requests will be refused");
+        Err(e) => {
+            remove(created.as_deref());
+            log::error!("control server off: cannot start the accept thread ({e})");
             None
         }
-    };
-    let rx = match serve(listener, ctx, key) {
-        Ok(rx) => rx,
-        Err(e) => {
-            if let Some(f) = &key_file {
-                f.remove();
-            }
-            log::error!("control server off: cannot start the accept thread ({e})");
-            return None;
-        }
-    };
-    match &key_file {
-        Some(f) => log::info!("control server listening on 127.0.0.1:{port}, key in {}", f.path().display()),
-        None => log::info!("control server listening on 127.0.0.1:{port}"),
     }
-    Some((rx, key_file))
-}
-
-/// A new key: 32 random bytes from the operating system, as hex.
-fn random_key() -> Result<String, String> {
-    let mut b = [0u8; 32];
-    getrandom::fill(&mut b).map_err(|e| e.to_string())?;
-    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
-}
-
-/// Write the key file: a stale one (from a run that did not exit cleanly) is replaced; on Unix
-/// the new file is created with mode 0600.
-fn write_key_file(p: &Path, key: &str) -> Result<(), String> {
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
-    }
-    let _ = std::fs::remove_file(p);
-    let mut open = std::fs::OpenOptions::new();
-    open.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-    let mut f = open.open(p).map_err(|e| format!("cannot create {}: {e}", p.display()))?;
-    f.write_all(key.as_bytes()).map_err(|e| format!("cannot write {}: {e}", p.display()))
 }
 
 /// Compare a key with the window's in time that does not depend on where they differ. An
@@ -160,6 +148,7 @@ fn keys_match(given: &str, key: &str) -> bool {
     !b.is_empty() && a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+#[cfg(test)]
 fn serve_on(listener: TcpListener, ctx: egui::Context, key: String, first: Duration, lobby: Lobby) -> std::io::Result<Receiver<ControlRequest>> {
     serve_with(listener, ctx, key, Limits { first, wait: REPLY_WAIT, max_unauthenticated: MAX_UNAUTHENTICATED }, lobby)
 }
@@ -179,12 +168,14 @@ struct Guests {
     refusals: hosted::Refusals,
 }
 
+#[cfg(test)]
 fn serve_with(listener: TcpListener, ctx: egui::Context, key: String, limits: Limits, lobby: Lobby) -> std::io::Result<Receiver<ControlRequest>> {
     serve_with_spawner(listener, ctx, key, limits, lobby, |accept| {
         std::thread::Builder::new().name("control-accept".into()).spawn(accept).map(|_| ())
     })
 }
 
+#[cfg(test)]
 fn serve_with_spawner(
     listener: TcpListener,
     ctx: egui::Context,
@@ -193,12 +184,27 @@ fn serve_with_spawner(
     lobby: Lobby,
     spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
 ) -> std::io::Result<Receiver<ControlRequest>> {
+    serve_with_shutdown(listener, ctx, key, limits, lobby, Arc::new(AtomicBool::new(false)), spawn)
+}
+
+fn serve_with_shutdown(
+    listener: TcpListener,
+    ctx: egui::Context,
+    key: String,
+    limits: Limits,
+    lobby: Lobby,
+    stopped: Arc<AtomicBool>,
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
+) -> std::io::Result<Receiver<ControlRequest>> {
     let (tx, rx) = channel::<ControlRequest>();
     let key: Arc<str> = key.into();
     let guests = Arc::new(Guests { lobby, refusals: hosted::Refusals::default() });
     let unauthenticated = Arc::new(AtomicUsize::new(0));
     let accept = move || {
         for stream in listener.incoming().flatten() {
+            if stopped.load(Ordering::Acquire) {
+                break;
+            }
             let Some(admission) = Admission::enter(&unauthenticated, limits.max_unauthenticated) else {
                 log::warn!("control server: too many unauthenticated connections, one closed");
                 continue;
@@ -320,7 +326,8 @@ fn next_request(reader: &mut BufReader<Timed>, out: &mut TcpStream) -> Option<Re
             .get("key")
             .and_then(Value::as_str)
             .or_else(|| if method == "auth" { params.get("key").and_then(Value::as_str) } else { None })
-            .map(str::to_string);
+            .map(str::to_string)
+            .or_else(|| if method == "auth" { params.get("token").and_then(Value::as_str).map(str::to_ascii_lowercase) } else { None });
         return Some(Request { id, method, params, key });
     }
 }
@@ -334,14 +341,35 @@ fn send(out: &mut TcpStream, id: &Value, mut v: Value) -> bool {
 }
 
 fn serve(stream: TcpStream, tx: Sender<ControlRequest>, ctx: egui::Context, key: &str, limits: Limits, mut admission: Admission, guests: &Guests) {
+    if stream.set_write_timeout(Some(craft::automation::security::IO_TIMEOUT)).is_err() {
+        return;
+    }
     let Ok(read) = stream.try_clone() else { return };
     let mut out = stream;
     // One overall deadline from accept to the first authorised request; after it, none.
     let mut reader = BufReader::new(Timed { s: read, deadline: Some(Instant::now() + limits.first) });
     let mut authorised = false;
+    let mut handshake = None;
     // The key an `auth` request gave this connection.
     let mut conn_key: Option<String> = None;
     while let Some(req) = next_request(&mut reader, &mut out) {
+        // Keep the shared challenge handshake for owner clients; invites retain their explicit key.
+        if !authorised && (handshake.is_some() || req.method == "auth.challenge") {
+            let handshake = handshake.get_or_insert_with(craft::automation::security::ServerHandshake::new);
+            let line = json!({"id": req.id, "method": req.method, "params": req.params}).to_string();
+            let (mut reply, step) = handshake.reply(&line, key);
+            if step == craft::automation::security::AuthStep::Authenticated {
+                authorised = true;
+                conn_key = Some(key.to_string());
+                admission.release();
+                reader.get_mut().set_deadline(None);
+                reply["result"]["as"] = json!("window");
+            }
+            if !send(&mut out, &req.id, reply) || step == craft::automation::security::AuthStep::Rejected {
+                break;
+            }
+            continue;
+        }
         // Checked on every request.
         let k = req.key.clone().or_else(|| conn_key.clone()).unwrap_or_default();
         if !keys_match(&k, key) {
@@ -365,23 +393,19 @@ fn serve(stream: TcpStream, tx: Sender<ControlRequest>, ctx: egui::Context, key:
         if req.method == "auth" {
             conn_key = Some(k);
             // The window's key: whoever holds it acts as the person, in the window.
-            if !send(&mut out, &req.id, json!({"ok": true, "result": {"as": "window"}})) {
+            if !send(&mut out, &req.id, json!({"ok": true, "result": {"as": "window", "authenticated": true}})) {
                 break;
             }
             continue;
         }
-        let (r, rrx, waiter) = ControlRequest::with_waiter(req.method, req.params);
+        let (r, rrx) = ControlRequest::new(req.method, req.params);
+        let r = r.with_deadline();
+        let waiter = r.dispatch.clone();
         if tx.send(r).is_err() {
             break;
         }
         ctx.request_repaint();
-        let reply = rrx.recv_timeout(limits.wait).unwrap_or_else(|_| {
-            if waiter.cancel() {
-                json!({"ok": false, "error": "timeout before execution: the request was not run and never will be"})
-            } else {
-                json!({"ok": false, "error": "timeout: outcome unknown, the request had started when the wait ended; inspect the document to check"})
-            }
-        });
+        let reply = rrx.recv_timeout(limits.wait).unwrap_or_else(|_| json!({"ok": false, "error": waiter.give_up()}));
         if !send(&mut out, &req.id, reply) {
             break;
         }
@@ -516,7 +540,7 @@ mod tests {
         let (port, rx) = boot();
         let mut c = Conn::open(port);
         // The window's key reaches the window, and `auth` says so (#74).
-        assert_eq!(c.call(&format!(r#"{{"id":1,"method":"auth","key":"{KEY}"}}"#))["result"], json!({"as": "window"}));
+        assert_eq!(c.call(&format!(r#"{{"id":1,"method":"auth","key":"{KEY}"}}"#))["result"], json!({"as": "window", "authenticated": true}));
         for id in 2..4 {
             c.send(&format!(r#"{{"id":{id},"method":"document.inspect"}}"#));
             answer(&rx);
@@ -758,14 +782,6 @@ mod tests {
         assert!(!keys_match("", ""), "an empty key never matches");
     }
 
-    #[test]
-    fn random_keys_are_256_bits() {
-        let (a, b) = (random_key().unwrap(), random_key().unwrap());
-        assert_eq!(a.len(), 64);
-        assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
-        assert_ne!(a, b);
-    }
-
     fn temp_dir(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("wordcraft-control-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -773,60 +789,68 @@ mod tests {
     }
 
     #[test]
-    fn the_key_file_is_written_after_the_bind_and_removed_on_exit() {
-        let dir = temp_dir("life");
-        // The port is taken: no key file.
-        let taken = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = taken.local_addr().unwrap().port();
-        assert!(start(port, egui::Context::default(), Some(&dir), Lobby::default()).is_none());
-        assert!(!dir.exists() || std::fs::read_dir(&dir).unwrap().next().is_none(), "no key file after a failed bind");
-        drop(taken);
-        // Bound: the key file holds the key that opens the port.
-        let mut free_port = port.wrapping_add(1).max(1024);
-        let mut started = None;
-        for _ in 0..100 {
-            if let Some(res) = start(free_port, egui::Context::default(), Some(&dir), Lobby::default()) {
-                started = Some((res, free_port));
-                break;
-            }
-            free_port = free_port.wrapping_add(1).max(1024);
-        }
-        let ((rx, key_file), port) = started.unwrap();
-        let key_file = key_file.unwrap();
-        assert_eq!(key_file.path(), wordcraft_control_key::key_path(&dir, port));
-        let key = std::fs::read_to_string(key_file.path()).unwrap();
-        assert_eq!(key.len(), 64);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(key_file.path()).unwrap().permissions().mode() & 0o777, 0o600);
-        }
-        let mut c = Conn::open(port);
-        c.send(&format!(r#"{{"id":1,"key":"{key}","method":"document.inspect"}}"#));
+    fn the_shared_owner_challenge_authenticates_without_sending_the_token() {
+        use craft::automation::security::{ProofRole, handshake_proof, proof_matches};
+        let (port, rx) = boot();
+        let mut client = Conn::open(port);
+        let client_nonce = "a".repeat(64);
+        let challenge = client.call(&json!({"id":1,"method":"auth.challenge","params":{"clientNonce":client_nonce}}).to_string());
+        let server_nonce = challenge["result"]["serverNonce"].as_str().unwrap();
+        let server_proof = challenge["result"]["serverProof"].as_str().unwrap();
+        assert!(proof_matches(KEY, ProofRole::Server, &client_nonce, server_nonce, server_proof));
+        let proof = handshake_proof(KEY, ProofRole::Client, &client_nonce, server_nonce).unwrap();
+        let auth = client.call(&json!({"id":2,"method":"auth","params":{"proof":proof}}).to_string());
+        assert_eq!(auth["result"], json!({"authenticated":true,"as":"window"}));
+        client.send(r#"{"id":3,"method":"document.inspect"}"#);
         answer(&rx);
-        assert_eq!(c.recv()["ok"], true);
-        key_file.remove();
-        assert!(!key_file.path().exists());
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(client.recv()["ok"], true);
     }
 
     #[test]
-    fn an_accept_thread_spawn_failure_aborts_start_and_removes_the_key() {
-        let dir = temp_dir("spawn-failure");
-        let path = wordcraft_control_key::key_path(&dir, 0);
-        let mut bound = None;
-        let result = start_with(0, egui::Context::default(), Some(&dir), |listener, ctx, key| {
-            bound = Some(listener.local_addr().unwrap());
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), key, "startup wrote the key before spawning");
-            serve_with_spawner(listener, ctx, key, small(150, 8), Lobby::default(), |accept| {
-                drop(accept);
-                Err(std::io::Error::other("injected accept thread spawn failure"))
-            })
+    fn token_startup_keeps_legacy_invites_and_cleans_up_its_own_file() {
+        let dir = temp_dir("life");
+        let options = ControlOptions::default();
+        let taken = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        assert!(start(&options, port, egui::Context::default(), Some(&dir), Lobby::default()).is_none());
+        assert!(!dir.exists());
+        drop(taken);
+        let (rx, control) = start(&options, 0, egui::Context::default(), Some(&dir), Lobby::default()).unwrap();
+        let path = control.created.clone().unwrap();
+        let token = std::fs::read_to_string(&path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let mut client = Conn::open(control.addr.port());
+        let auth = client.call(&format!(r#"{{"id":1,"method":"auth","params":{{"token":"{}"}}}}"#, token.trim().to_ascii_uppercase()));
+        assert_eq!(auth["result"]["authenticated"], true);
+        assert_eq!(auth["result"]["as"], "window");
+        client.send(r#"{"id":2,"method":"document.inspect"}"#);
+        answer(&rx);
+        assert_eq!(client.recv()["ok"], true);
+        control.shut_down();
+        assert!(!path.exists());
+        let supplied = dir.join("supplied");
+        let options = ControlOptions { token_file: Some(supplied.clone()), ..options };
+        let (_, control) = start(&options, 0, egui::Context::default(), Some(&dir), Lobby::default()).unwrap();
+        assert!(control.created.is_none());
+        control.shut_down();
+        assert!(supplied.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_accept_thread_spawn_failure_returns_the_port() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let result = serve_with_spawner(listener, egui::Context::default(), KEY.to_string(), small(150, 8), Lobby::default(), |accept| {
+            drop(accept);
+            Err(std::io::Error::other("injected accept thread spawn failure"))
         });
-        assert!(result.is_none(), "a server without its accept thread must not report success");
-        assert!(!path.exists(), "failed startup must remove its published key");
-        let _listener = TcpListener::bind(bound.unwrap()).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(result.is_err());
+        assert!(TcpListener::bind(addr).is_ok());
     }
 
     #[test]
@@ -842,27 +866,6 @@ mod tests {
         assert_eq!(c.recv()["ok"], true);
         assert!(c.closed());
         assert!(rx.try_recv().is_err());
-    }
-
-    #[test]
-    fn a_stale_key_file_is_replaced() {
-        let dir = temp_dir("stale");
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("control-key.test");
-        std::fs::write(&p, "old").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
-        }
-        write_key_file(&p, KEY).unwrap();
-        assert_eq!(std::fs::read_to_string(&p).unwrap(), KEY);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
-        }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn boot_limits(limits: Limits) -> (u16, Receiver<ControlRequest>) {
@@ -881,10 +884,10 @@ mod tests {
         let mut c = Conn::open(port);
         let r = c.call(&format!(r#"{{"id":1,"key":"{KEY}","method":"engine.execute","params":{{"command":"text.insert"}}}}"#));
         assert_eq!(r["ok"], false);
-        assert!(r["error"].as_str().unwrap_or("").starts_with("timeout before execution"), "{r}");
+        assert!(r["error"].as_str().unwrap_or("").starts_with("timeout: not run"), "{r}");
         // The UI gets to it late: it must not run it.
         let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(!req.start(), "a cancelled request was started");
+        assert!(!req.dispatch.start(), "a cancelled request was started");
     }
 
     #[test]
@@ -893,9 +896,9 @@ mod tests {
         let mut c = Conn::open(port);
         c.send(&format!(r#"{{"id":1,"key":"{KEY}","method":"engine.execute","params":{{"command":"text.insert"}}}}"#));
         let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(req.start());
+        assert!(req.dispatch.start());
         let r = c.recv();
-        assert!(r["error"].as_str().unwrap_or("").contains("outcome unknown"), "{r}");
+        assert!(r["error"].as_str().unwrap_or("").contains("may still apply"), "{r}");
     }
 
     #[test]

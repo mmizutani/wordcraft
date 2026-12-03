@@ -145,6 +145,7 @@ fn field(f: &FieldChange) -> Field<'_> {
         FieldChange::Comment { id, .. } => Field::Comment(*id),
         FieldChange::Revisions { .. } => Field::Named("tracked changes"),
         FieldChange::Settings(_) => Field::Named("settings"),
+        FieldChange::FitState(_) => Field::Named("fit-to-page state"),
         FieldChange::Core(_) => Field::Named("properties"),
         FieldChange::Sources(_) => Field::Named("sources"),
         FieldChange::CustomProps(_) => Field::Named("custom properties"),

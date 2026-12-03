@@ -19,11 +19,12 @@ pub const MAX_WORD_CHARS: usize = 64;
 /// Most words one call may add or remove.
 const MAX_WORDS_PER_CALL: usize = 1000;
 
+/// Command specifications for options commands.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("file.options", "Options", "File", options)
             .params(
-                r#"{"pane"?: "general|display|proofing|save|language|accessibility|advanced|agents|account|assistant", "author"?: string, "initials"?: string, "units"?: "inches|centimeters|millimeters|points|picas|auto" (auto: the region's), "region"?: string (a locale tag like pl-PL, saved: the paper File › New starts on, the default units and the decimal separator; auto: the system's), "typingReplacesSelection"?: bool, "insertKeyOvertype"?: bool, "overtype"?: bool, "marks"?: {"tabs"?: bool, "spaces"?: bool, "paragraphs"?: bool, "hidden"?: bool}, "checkSpelling"?: bool, "markGrammar"?: bool, "ignoreUppercase"?: bool, "ignoreNumbers"?: bool, "ignoreInternet"?: bool, "dictionariesFolder"?: string (a folder of Hunspell .aff/.dic files searched first, saved; auto: the system locations only), "userTemplatesFolder"?: string (the folder File › New lists personal templates from, saved; auto: the app's own Templates folder; not a network folder), "addWords"?: [string], "removeWords"?: [string], "agentFiles"?: "none|folders|all" (which files the commands of agents invited to a shared document can use: none, only agentFolders, or any file; the most any of them gets, as an invite may give its agent fewer), "agentFolders"?: [{"path": string (a full folder path, not a network folder), "write"?: bool (they can write in it too)}] (at most 32; replaces the list)} — with any setting it changes them and opens nothing; without, it opens File › Options (at `pane`). Returns the settings. A participant's copy of a shared document doesn't run it."#,
+                r#"{"pane"?: "general|display|proofing|save|language|accessibility|advanced|agents|account|assistant", "author"?: string, "initials"?: string, "units"?: "inches|centimeters|millimeters|points|picas|auto" (auto: the region's), "region"?: string (a locale tag like pl-PL, saved: the paper File › New starts on, the default units and the decimal separator; auto: the system's), "typingReplacesSelection"?: bool, "insertKeyOvertype"?: bool, "overtype"?: bool, "marks"?: {"tabs"?: bool, "spaces"?: bool, "paragraphs"?: bool, "hidden"?: bool}, "checkSpelling"?: bool, "markGrammar"?: bool, "ignoreUppercase"?: bool, "ignoreNumbers"?: bool, "ignoreInternet"?: bool, "dictionariesFolder"?: string (a folder of Hunspell .aff/.dic files searched first, saved; auto: the system locations only), "customDictionary"?: string (a custom-word dictionary file, saved; auto: the default custom-dictionary.txt), "userTemplatesFolder"?: string (the folder File › New lists personal templates from, saved; auto: the app's own Templates folder; not a network folder), "addWords"?: [string], "removeWords"?: [string], "agentFiles"?: "none|folders|all" (which files the commands of agents invited to a shared document can use: none, only agentFolders, or any file; the most any of them gets, as an invite may give its agent fewer), "agentFolders"?: [{"path": string (a full folder path, not a network folder), "write"?: bool (they can write in it too)}] (at most 32; replaces the list)} — with any setting it changes them and opens nothing; without, it opens File › Options (at `pane`). Returns the settings. A participant's copy of a shared document doesn't run it."#,
             )
             .pure(),
         CommandSpec::new("text.overtype", "Overtype", "File › Options › Advanced", |s, v| {
@@ -79,6 +80,7 @@ fn words_param(v: &Value, k: &str) -> Result<Vec<String>, CmdError> {
     Ok(out)
 }
 
+/// Open File › Options (or change settings programmatically via `file.options`).
 fn options(s: &mut Session, v: &Value) -> CmdResult {
     let pane = match p::str(v, "pane") {
         Some(name) if PANES.contains(&name) => name,
@@ -120,6 +122,18 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
         None | Some(Value::Null) => None,
         Some(Value::String(f)) => Some(folder_setting("dictionariesFolder", f, false)?),
         Some(_) => return Err(CmdError::Params("`dictionariesFolder` must be a folder path, or auto".into())),
+    };
+    let custom_dictionary = match v.get("customDictionary") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(f)) => Some(file_setting("customDictionary", f)?),
+        Some(_) => return Err(CmdError::Params("`customDictionary` must be a file path, or auto".into())),
+    };
+    // Decode the requested dictionary while still only validating: a file that passes the
+    // metadata and access checks but can't be decoded refuses the call before `author`, `units`,
+    // `region` or any other setting changes.
+    let custom_dictionary_state = match custom_dictionary {
+        None => None,
+        Some(ref f) => Some((prepare_custom_dictionary(s, f.as_deref())?, f.clone())),
     };
     let templates_folder = match v.get("userTemplatesFolder") {
         None | Some(Value::Null) => None,
@@ -166,6 +180,7 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
         || units.is_some()
         || region.is_some()
         || folder.is_some()
+        || custom_dictionary.is_some()
         || templates_folder.is_some()
         || !flag_values.is_empty()
         || !mark_values.is_empty()
@@ -189,6 +204,16 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(f) = folder {
         use_dictionaries_folder(f.as_deref());
         s.prefs.dictionaries_folder = f;
+    }
+    if let Some(((new_path, new_words), setting)) = custom_dictionary_state {
+        if s.user_dict_path.as_ref() != new_path.as_ref() {
+            crate::custom_dict::clear_user_dictionary();
+            for w in new_words {
+                wordcraft_proof::add_word(&w);
+            }
+            s.user_dict_path = new_path;
+        }
+        s.prefs.custom_dictionary = setting;
     }
     if let Some(f) = templates_folder {
         s.prefs.user_templates_folder = f;
@@ -257,6 +282,7 @@ pub fn current(s: &Session) -> Value {
         "ignoreNumbers": pr.ignore_numbers,
         "ignoreInternet": pr.ignore_internet,
         "dictionary": wordcraft_proof::user_dictionary(),
+        "customDictionary": pr.custom_dictionary,
         "dictionariesFolder": pr.dictionaries_folder,
         "userTemplatesFolder": pr.user_templates_folder,
         "agentFiles": pr.agent_files,
@@ -266,6 +292,27 @@ pub fn current(s: &Session) -> Value {
             .map(|(lang, dic)| json!({"language": lang.tag(), "file": dic.map(|d| d.to_string_lossy().into_owned())}))
             .collect::<Vec<_>>(),
     })
+}
+
+/// The path the custom dictionary becomes and the words it holds, read before any setting is
+/// applied. `None` (`auto`) means the default `custom-dictionary.txt` in the settings folder;
+/// a missing default file is an empty dictionary, as it was before the setting was bound.
+fn prepare_custom_dictionary(s: &Session, setting: Option<&str>) -> Result<(Option<std::path::PathBuf>, Vec<String>), CmdError> {
+    match setting {
+        Some(path_str) => {
+            let path = std::path::PathBuf::from(path_str);
+            let words = crate::custom_dict::read_custom_dictionary_words_checked(&path).map_err(CmdError::Failed)?;
+            Ok((Some(path), words))
+        }
+        None => {
+            let path = s.default_user_dict_path.clone();
+            let words = match path.as_deref() {
+                Some(def) if def.exists() => crate::custom_dict::read_custom_dictionary_words_checked(def).map_err(CmdError::Failed)?,
+                _ => Vec::new(),
+            };
+            Ok((path, words))
+        }
+    }
 }
 
 /// A folder setting (`dictionariesFolder`, `userTemplatesFolder`): `auto` (or nothing) forgets
@@ -369,6 +416,38 @@ fn echo(text: &str) -> String {
         shown.push('…');
     }
     shown
+}
+
+/// A file setting (`customDictionary`): `auto` (or nothing) forgets it; otherwise an existing
+/// file, given as an absolute path or one starting with `~/`.
+fn file_setting(key: &str, f: &str) -> Result<Option<String>, CmdError> {
+    let f = f.trim();
+    if f.is_empty() || f.eq_ignore_ascii_case("auto") {
+        return Ok(None);
+    }
+    if f.chars().count() > MAX_FOLDER_CHARS || f.chars().any(char::is_control) {
+        return Err(CmdError::Params(format!("`{key}` isn't a file path")));
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).filter(|h| !h.is_empty()).map(std::path::PathBuf::from);
+    let path = if let Some(rest) = f.strip_prefix("~/") {
+        match home {
+            Some(h) => h.join(rest),
+            None => return Err(CmdError::Params(format!("`{key}`: cannot expand `~/` because HOME or USERPROFILE is not set"))),
+        }
+    } else {
+        std::path::PathBuf::from(f)
+    };
+    if !path.is_absolute() {
+        return Err(CmdError::Params(format!("`{key}`: {f:?} isn't a full path")));
+    }
+    match crate::io::check_regular_file_setting(&path, crate::custom_dict::MAX_CUSTOM_FILE_BYTES, key) {
+        Ok(()) => {}
+        Err(crate::io::FileCheckError::IsDirectory(msg) | crate::io::FileCheckError::IsSymlink(msg)) => return Err(CmdError::Params(msg)),
+        Err(crate::io::FileCheckError::Access(msg) | crate::io::FileCheckError::NotFound(msg) | crate::io::FileCheckError::TooLarge(msg)) => {
+            return Err(CmdError::Failed(msg));
+        }
+    }
+    Ok(Some(path.to_string_lossy().into_owned()))
 }
 
 /// Search `folder` for Hunspell dictionaries before the system locations, from now on (the saved

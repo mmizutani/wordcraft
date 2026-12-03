@@ -250,7 +250,7 @@ fn picker<T: PartialEq + Copy>(
     ui.horizontal(|ui| {
         let name = ui.label(RichText::new(tl!(label)).small());
         let shown = current.map_or_else(|| tl!("Not set").to_string(), |v| word(table, v).to_string());
-        let combo = craft_ui::ComboBox::from_id_salt(salt).selected_text(shown).width(170.0).show_ui(ui, |ui| {
+        let combo = egui::ComboBox::from_id_salt(salt).selected_text(shown).width(170.0).show_ui(ui, |ui| {
             if optional && ui.selectable_label(current.is_none(), tl!("Not set")).clicked() {
                 chosen = Some(None);
             }
@@ -400,7 +400,7 @@ fn new_case(app: &mut WordApp, ui: &mut Ui, listing: Option<&Listing>) {
             .as_ref()
             .and_then(|id| walls.iter().find(|w| w.id == *id))
             .map_or_else(|| tl!("New client").to_string(), |w| w.name.for_person().to_string());
-        let combo = craft_ui::ComboBox::from_id_salt("case_client").selected_text(shown).width(170.0).show_ui(ui, |ui| {
+        let combo = egui::ComboBox::from_id_salt("case_client").selected_text(shown).width(170.0).show_ui(ui, |ui| {
             if ui.selectable_label(draft.wall.is_none(), tl!("New client")).clicked() {
                 draft.wall = None;
             }

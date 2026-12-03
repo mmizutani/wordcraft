@@ -501,8 +501,9 @@ mod tests {
     use wordcraft_engine::agent_files::AgentFiles;
     use wordcraft_engine::room::{Lobby, Replica, hosted};
 
-    use crate::control::{self, ControlRequest, Outcome};
+    use crate::control::{self, ControlRequest};
     use crate::{Services, WordApp};
+    use craft::automation::control::Reply;
 
     /// A window showing "one two three", whose lobby is `lobby`.
     fn window(lobby: &Lobby) -> WordApp {
@@ -515,8 +516,8 @@ mod tests {
     fn call(a: &mut WordApp, method: &str, params: Value) -> Value {
         let (req, _reply) = ControlRequest::new(method, params);
         match control::handle(a, &egui::Context::default(), &req) {
-            Outcome::Done(v) => v,
-            Outcome::Screenshot { .. } => panic!("{method} took a screenshot"),
+            Reply::Done(v) => v,
+            _ => panic!("{method} did not reply immediately"),
         }
     }
 
@@ -863,7 +864,7 @@ mod tests {
         assert_eq!(text(&a), "zero one two three four");
         assert!(a.share.is_some(), "still shared");
         assert_eq!(a.run("file.close", json!({})).unwrap()["pending"], "saveChanges");
-        a.dialog = None;
+        a.run("ui.saveChanges", json!({"answer": "cancel"})).unwrap();
         // Closed with `force`, sharing stops; the agent's copy stops answering.
         a.execute("file.close", json!({"force": true})).unwrap();
         assert!(a.share.is_none());
@@ -976,7 +977,7 @@ mod tests {
         agent_runs(&mut agent, "caret.docEnd", json!({}));
         agent_runs(&mut agent, "text.insert", json!({"text": " four"}));
         assert!(!a.close_requested());
-        assert_eq!(a.dialog.as_ref().map(|d| d.name()), Some("saveChanges"));
+        assert!(a.closing.as_ref().is_some_and(|closing| closing.prompt.is_some()), "Save Changes is pending");
         assert_eq!(text(&a), "one two three four");
         a.run("ui.saveChanges", json!({"answer": "cancel"})).unwrap();
         assert!(a.share.is_some() && !a.quit_requested);
@@ -1105,7 +1106,7 @@ mod tests {
         let draft = a.session.document_id();
         a.run("tools.macros", json!({"run": "close"})).unwrap();
         assert!(!a.quit_requested && a.session.is_open(draft));
-        assert!(a.status_msg.as_ref().is_some_and(|(m, _)| m.contains("unsaved changes")), "{:?}", a.status_msg);
+        assert!(a.status_message().is_some_and(|m| m.text.as_str().contains("unsaved changes")));
         // Without it, the document closes; the app and the shared document stay.
         a.session.dirty = false;
         a.run("tools.macros", json!({"run": "close"})).unwrap();

@@ -184,7 +184,7 @@ fn share_opens_the_share_page() {
     assert!(h.state().ui.backstage);
     assert_eq!(h.state().ui.backstage_page, "share");
     // Its keytip: Alt, F, Z.
-    assert_eq!(crate::backstage::keytip_page("Z"), Some("share"));
+    assert!(crate::backstage::KEYTIPS.contains(&("share", "Z")));
 }
 
 /// The room's commands run through `engine.execute` as well as the control channel's methods:

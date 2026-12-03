@@ -195,16 +195,17 @@ impl Session {
     /// which then come after the step that is now the newest on that stack. Returns what it
     /// replaced (the document, the selection and the rest): the step for the other stack.
     pub(super) fn put_step(&mut self, u: Undo, moved: Option<Moved>, redo: bool) -> Undo {
-        let Undo { label, doc, sel, pending, column, theirs: _ } = u;
-        let (doc, sel, column) = match moved {
-            None => (doc, sel, column),
+        let Undo { label, doc, sel, pending, pending_at, column, theirs: _ } = u;
+        let (doc, sel, pending_at, column) = match moved {
+            None => (doc, sel, pending_at, column),
             Some(Moved { doc: now, theirs }) => {
+                let pending_at = pending_at.as_ref().map(|at| carried(&doc, &now, &theirs, at));
                 let sel = Selection { anchor: carried(&doc, &now, &theirs, &sel.anchor), focus: carried(&doc, &now, &theirs, &sel.focus) };
                 let below = if redo { self.redo.last_mut() } else { self.history.last_mut() };
                 if let Some(below) = below {
                     add_theirs(below, || doc, theirs, &now);
                 }
-                (now, sel, None)
+                (now, sel, pending_at, None)
             }
         };
         Undo {
@@ -212,6 +213,7 @@ impl Session {
             doc: std::mem::replace(&mut self.doc, doc),
             sel: std::mem::replace(&mut self.sel, sel),
             pending: std::mem::replace(&mut self.pending, pending),
+            pending_at: std::mem::replace(&mut self.pending_at, pending_at),
             column: std::mem::replace(&mut self.column, column),
             theirs: None,
         }
@@ -295,6 +297,12 @@ impl Session {
     /// After `self.doc` became what change `cs` (or, with none, another version) made of
     /// `before`: move what the session holds, and record the change.
     fn follow_shared(&mut self, before: &Document, cs: Option<&ChangeSet>) {
+        if let Some(at) = self.pending_at.as_ref() {
+            self.pending_at = moved(before, &self.doc, cs, at);
+            if self.pending_at.is_none() {
+                self.pending = None;
+            }
+        }
         let now = &self.doc;
         let place = |p: &Pos| moved(before, now, cs, p).unwrap_or_else(|| now.clamp(p));
         let sel = Selection { anchor: place(&self.sel.anchor), focus: place(&self.sel.focus) };

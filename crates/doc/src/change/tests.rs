@@ -730,3 +730,16 @@ fn the_ids_a_change_puts_in_are_listed_and_a_repeated_one_found() {
     let (_, typed) = edit(&d, type_at(0, 1, "x"));
     assert!(typed.ids_put_in().is_empty());
 }
+
+#[test]
+fn fit_to_page_state_travels_and_can_be_cleared() {
+    let before = sample();
+    let (after, change) = edit(&before, |doc| {
+        doc.fit_state = Some(crate::shrink::FitState { cum_delta: 1.5, cum_space: 0.95, ..Default::default() });
+    });
+    let mut copy = copy(&before);
+    copy.apply(&sent(&change)).unwrap();
+    assert_same(&copy, &after);
+    copy.apply(&sent(&ChangeSet::between(&after, &before))).unwrap();
+    assert_same(&copy, &before);
+}

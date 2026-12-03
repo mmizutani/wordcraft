@@ -295,7 +295,7 @@ fn invite_form(app: &mut WordApp, ui: &mut Ui) {
                 crate::rtl::vertical(ui, |ui| {
                     let role = app.share_form.role;
                     let combo =
-                        craft_ui::ComboBox::from_id_salt("share_invite_role").selected_text(tl!(role_label(role))).width(260.0).show_ui(ui, |ui| {
+                        egui::ComboBox::from_id_salt("share_invite_role").selected_text(tl!(role_label(role))).width(260.0).show_ui(ui, |ui| {
                             for r in Role::ALL {
                                 if ui.selectable_label(r == role, tl!(role_label(r))).on_hover_text(tl!(role_note(r))).clicked() {
                                     app.share_form.role = r;
@@ -312,7 +312,7 @@ fn invite_form(app: &mut WordApp, ui: &mut Ui) {
             r.cell(|ui| {
                 let files = app.share_form.files;
                 let shown = FILE_CHOICES.iter().find(|(f, _)| *f == files).map_or("", |(_, l)| l);
-                let combo = craft_ui::ComboBox::from_id_salt("share_invite_files").selected_text(tl!(shown)).width(260.0).show_ui(ui, |ui| {
+                let combo = egui::ComboBox::from_id_salt("share_invite_files").selected_text(tl!(shown)).width(260.0).show_ui(ui, |ui| {
                     for (f, l) in FILE_CHOICES {
                         if ui.selectable_label(f == files, tl!(l)).clicked() {
                             app.share_form.files = f;
@@ -556,10 +556,8 @@ fn participants(app: &mut WordApp, ui: &mut Ui, state: &Value) {
                     if assistant.get(i).copied().unwrap_or(false) {
                         ui.label(tl!(role_label(row.role))).on_hover_text(tl!("The assistant's role is chosen in the Assistant pane."));
                     } else if row.invited {
-                        let combo = craft_ui::ComboBox::from_id_salt(("share_role", i))
-                            .selected_text(tl!(role_label(row.role)))
-                            .width(130.0)
-                            .show_ui(ui, |ui| {
+                        let combo =
+                            egui::ComboBox::from_id_salt(("share_role", i)).selected_text(tl!(role_label(row.role))).width(130.0).show_ui(ui, |ui| {
                                 for role in Role::ALL {
                                     if ui.selectable_label(role == row.role, tl!(role_label(role))).on_hover_text(tl!(role_note(role))).clicked()
                                         && role != row.role

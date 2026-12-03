@@ -122,7 +122,9 @@ pub(crate) fn weight(cs: &ChangeSet) -> usize {
         .iter()
         .map(|f| match f {
             FieldChange::Media { bytes, .. } | FieldChange::Passthrough { bytes, .. } => bytes.as_ref().map_or(0, |b| b.len()),
-            FieldChange::Styles(_) | FieldChange::Numbering(_) | FieldChange::Settings(_) | FieldChange::Glossary(_) => WHOLE,
+            FieldChange::Styles(_) | FieldChange::Numbering(_) | FieldChange::Settings(_) | FieldChange::FitState(_) | FieldChange::Glossary(_) => {
+                WHOLE
+            }
             FieldChange::Revisions { append, .. } => append.len().saturating_mul(SMALL),
             _ => SMALL,
         })

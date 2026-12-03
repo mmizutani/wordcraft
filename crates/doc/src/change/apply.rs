@@ -208,6 +208,7 @@ impl Document {
                 self.revisions.extend(append.iter().cloned());
             }
             FieldChange::Settings(v) => self.settings = (**v).clone(),
+            FieldChange::FitState(v) => self.fit_state = v.as_deref().cloned(),
             FieldChange::Core(v) => self.core = v.clone(),
             FieldChange::Sources(v) => self.sources = v.clone(),
             FieldChange::CustomProps(v) => self.custom_props = v.clone(),

@@ -1,17 +1,21 @@
 use super::*;
-use crate::{Services, WordApp, dialogs::Dialog};
+use crate::{Services, WordApp};
+use craft::host::{Host, Picked, ScriptedFiles};
 use serde_json::json;
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    sync::mpsc,
-};
+use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::mpsc};
 use wordcraft_doc::{Document, StoryRef};
 use wordcraft_engine::{Session, io};
 
 type Respond = mpsc::Sender<Result<CloudResponse, CloudFailure>>;
 type Requests = mpsc::Receiver<(CloudRequest, Respond)>;
-type Downloads = Rc<RefCell<Vec<(String, Vec<u8>)>>>;
+type Downloads = Arc<ScriptedFiles>;
+fn downloaded(files: &ScriptedFiles) -> Vec<(String, Vec<u8>)> {
+    files.written().into_iter().map(|p| (p.to_string_lossy().into_owned(), files.file(&p).unwrap())).collect()
+}
+fn host(files: Arc<ScriptedFiles>) -> Arc<Host> {
+    Arc::new(Host::builder(crate::APP).files(files).build())
+}
 
 fn app() -> (WordApp, Requests, Downloads, Rc<Cell<bool>>) {
     let (requests, received) = mpsc::channel();
@@ -27,19 +31,12 @@ fn app() -> (WordApp, Requests, Downloads, Rc<Cell<bool>>) {
             reply
         }),
     };
-    let downloads = Downloads::default();
+    let downloads = Arc::new(ScriptedFiles::new().in_browser().saving_suggested());
     let dirty = Rc::new(Cell::new(false));
     let app = WordApp::new(
         Session::new(Document::new()),
         Services {
             cloud: Some(cloud),
-            download: Some(Box::new({
-                let downloads = Rc::clone(&downloads);
-                move |name, bytes| {
-                    downloads.borrow_mut().push((name.into(), bytes.to_vec()));
-                    Ok(())
-                }
-            })),
             on_dirty: Some(Box::new({
                 let dirty = Rc::clone(&dirty);
                 move |value| dirty.set(value)
@@ -47,7 +44,7 @@ fn app() -> (WordApp, Requests, Downloads, Rc<Cell<bool>>) {
             ..Default::default()
         },
     );
-    (app, received, downloads, dirty)
+    (app.with_host(host(downloads.clone())), received, downloads, dirty)
 }
 
 fn next(requests: &Requests) -> (CloudRequest, Respond) {
@@ -186,7 +183,7 @@ fn a_late_cloud_open_confirms_new_edits_and_a_new_navigation_cancels_the_fetch()
     reply.send(Ok(CloudResponse::Open { revision: 3, bytes: docx("remote") })).unwrap();
     app.settle_cloud();
     assert_eq!(app.session.document_id(), original);
-    assert!(matches!(app.dialog, Some(Dialog::SaveChanges { .. })));
+    assert!(app.closing.as_ref().is_some_and(|c| c.prompt.is_some()));
     app.run("ui.saveChanges", json!({"answer":"cancel"})).unwrap();
     assert!(app.session.doc.plain_text(StoryRef::Body).contains("new edit"));
 
@@ -232,12 +229,12 @@ fn stale_save_downloads_current_edits_and_confirms_reload() {
     app.run("file.saveAs", json!({"path":"another.docx"})).unwrap();
     assert!(app.session.dirty);
     assert!(app.cloud.bound(app.session.document_id()));
-    assert_eq!(downloads.borrow().len(), 2);
-    for (name, bytes) in downloads.borrow().iter() {
+    assert_eq!(downloaded(&downloads).len(), 2);
+    for (name, bytes) in downloaded(&downloads).iter() {
         assert_eq!(io::open_bytes(name, bytes).unwrap().plain_text(StoryRef::Body), "edits made here");
     }
     app.run("ui.cloudOpen", json!({"reload":true})).unwrap();
-    assert!(matches!(app.dialog, Some(Dialog::SaveChanges { .. })));
+    assert!(app.closing.as_ref().is_some_and(|c| c.prompt.is_some()));
     assert!(requests.try_recv().is_err());
     app.run("ui.saveChanges", json!({"answer":"dontSave"})).unwrap();
     let (_, reply) = next(&requests);
@@ -258,7 +255,7 @@ fn library_download_uses_committed_bytes_and_stale_delete_requires_the_new_revis
     assert_eq!(request, CloudRequest::Open { id: "listed".into() });
     reply.send(Ok(CloudResponse::Open { revision: 1, bytes: committed.clone() })).unwrap();
     app.settle_cloud();
-    assert_eq!(downloads.borrow().as_slice(), [("Cloud document.docx".into(), committed)]);
+    assert_eq!(downloaded(&downloads).as_slice(), [("Cloud document.docx".into(), committed)]);
     assert!(app.session.dirty);
 
     app.run("ui.cloudDelete", json!({"id":"listed","revision":1})).unwrap();
@@ -312,7 +309,7 @@ fn a_save_as_copy_can_use_its_own_password_without_changing_the_cloud_document()
     app.run("file.saveAs", json!({"path":"different-password.docx","password":copy})).unwrap();
     assert_eq!(app.session.password.as_ref().unwrap().as_str(), cloud);
     assert!(app.session.dirty);
-    let copies = downloads.borrow();
+    let copies = downloaded(&downloads);
     for ((name, bytes), password) in copies.iter().zip([cloud.as_str(), copy.as_str()]) {
         let (document, encrypted) = io::open_bytes_with(name, bytes, Some(password)).unwrap();
         assert!(encrypted);
@@ -333,7 +330,7 @@ fn changing_the_password_during_save_keeps_the_document_open_and_unsaved() {
     app.settle_cloud();
     assert!(app.has_document());
     assert!(app.session.dirty);
-    assert!(matches!(app.dialog, Some(Dialog::SaveChanges { .. })));
+    assert!(app.closing.as_ref().is_some_and(|c| c.prompt.is_some()));
 }
 
 #[test]
@@ -350,7 +347,7 @@ fn changing_the_password_during_open_requires_new_discard_consent() {
     app.settle_cloud();
     assert_eq!(app.session.document_id(), document);
     assert!(app.session.dirty);
-    assert!(matches!(app.dialog, Some(Dialog::SaveChanges { .. })));
+    assert!(app.closing.as_ref().is_some_and(|c| c.prompt.is_some()));
 }
 
 #[test]
@@ -359,7 +356,7 @@ fn ordinary_save_stays_local_while_the_first_cloud_save_is_pending() {
     edit(&mut app, "local download");
     let (save, reply) = start_save(&mut app, &requests);
     app.run("file.save", json!({})).unwrap();
-    assert_eq!(downloads.borrow().len(), 1);
+    assert_eq!(downloaded(&downloads).len(), 1);
     assert!(requests.try_recv().is_err());
     assert!(app.document_unsaved());
     saved(save, reply);
@@ -397,7 +394,7 @@ fn saving_before_apply_cannot_reopen_an_older_revision_of_the_same_cloud_documen
     edit(&mut app, "must survive the older response");
     reply.send(Ok(CloudResponse::Open { revision: 1, bytes: docx("old bytes") })).unwrap();
     app.settle_cloud();
-    assert!(matches!(app.dialog, Some(Dialog::SaveChanges { .. })));
+    assert!(app.closing.as_ref().is_some_and(|c| c.prompt.is_some()));
     app.run("ui.saveChanges", json!({"answer":"save"})).unwrap();
     let (save, reply) = next(&requests);
     assert!(matches!(save, CloudRequest::Save { base_revision: Some(1), .. }));
@@ -412,47 +409,31 @@ fn saving_before_apply_cannot_reopen_an_older_revision_of_the_same_cloud_documen
 
 #[test]
 fn late_cloud_open_resumes_after_the_save_changes_dialog_uses_a_local_picker() {
-    use crate::async_saves::{AsyncSaves, SaveOutcome};
     use egui_kittest::kittest::Queryable;
 
     let (mut app, requests, _, _) = app();
-    let saves = AsyncSaves::default();
-    let ticket = Rc::new(Cell::new(None));
-    app.services.async_saves = Some(saves.clone());
-    app.services.download = Some(Box::new({
-        let saves = saves.clone();
-        let ticket = Rc::clone(&ticket);
-        move |_, _| {
-            ticket.set(Some(saves.start()));
-            Ok(())
-        }
-    }));
+    let files = Arc::new(ScriptedFiles::held().in_browser());
+    app = app.with_host(host(files.clone()));
     list(&mut app, &requests, entry("other", 1));
     app.run("ui.cloudOpen", json!({"id":"other"})).unwrap();
     let (_, reply) = next(&requests);
     edit(&mut app, "edited while opening");
     reply.send(Ok(CloudResponse::Open { revision: 1, bytes: docx("cloud copy") })).unwrap();
     app.settle_cloud();
-    assert!(matches!(app.dialog, Some(Dialog::SaveChanges { .. })));
-    let mut installed_fonts = false;
-    let mut ui = egui_kittest::Harness::builder().build_ui_state(
-        move |ui, app: &mut WordApp| {
-            if installed_fonts {
-                crate::dialogs::show(app, ui.ctx());
-            } else {
-                crate::theme::install_fonts_for(ui.ctx(), false);
-                installed_fonts = true;
-            }
+    assert!(app.closing.as_ref().is_some_and(|c| c.prompt.is_some()));
+    let mut ui = crate::test_harness::builder().build_ui_state(
+        |ui, app: &mut WordApp| {
+            let ctx = ui.ctx().clone();
+            app.logic(&ctx);
+            app.ui(ui);
         },
         app,
     );
-    for _ in 0..3 {
-        ui.step();
-    }
+    crate::test_harness::frames(&mut ui, 4);
     ui.get_by_label("Save").click();
-    ui.step();
-    saves.finish(ticket.get().unwrap(), SaveOutcome::Saved);
-    ui.state_mut().settle_async_saves();
+    crate::test_harness::frames(&mut ui, 2);
+    files.answer(Picked::Downloaded("local.docx".into()));
+    ui.state_mut().settle_saves();
     assert_eq!(ui.state().session.doc.plain_text(StoryRef::Body), "cloud copy");
     assert!(ui.state().cloud.bound(ui.state().session.document_id()));
 }
@@ -480,7 +461,7 @@ fn cloud_open_rejects_non_docx_bytes_without_replacing_the_editor() {
     app.settle_cloud();
     assert_eq!(app.session.document_id(), original);
     assert!(!app.cloud.bound(original));
-    assert!(app.status_msg.is_some());
+    assert!(app.status_message().is_some());
 }
 
 fn answer_open(requests: &Requests, password: &str) {
@@ -497,10 +478,10 @@ fn a_scripts_open_of_an_encrypted_document_opens_no_dialog_and_takes_the_passwor
     let correct = test_passphrase("encrypted document");
     answer_open(&requests, &correct);
     app.settle_cloud();
-    assert!(app.dialog.is_none());
+    assert!(app.dialog_host.is_empty());
     let error = app.execute("ui.cloudApply", json!({})).unwrap_err();
     assert!(io::needs_password(&error), "{error}");
-    assert!(app.dialog.is_none());
+    assert!(app.dialog_host.is_empty());
     app.execute("ui.cloudApply", json!({"password":correct})).unwrap();
     assert_eq!(app.session.doc.plain_text(StoryRef::Body), "encrypted cloud document");
 }
@@ -514,7 +495,7 @@ fn a_scripts_open_overtaken_by_an_edit_opens_no_dialog_and_keeps_the_edit() {
     edit(&mut app, "typed while it loaded");
     reply.send(Ok(CloudResponse::Open { revision: 1, bytes: docx("other") })).unwrap();
     app.settle_cloud();
-    assert!(app.dialog.is_none());
+    assert!(app.dialog_host.is_empty());
     assert!(app.session.doc.plain_text(StoryRef::Body).contains("typed while it loaded"));
 }
 
@@ -527,7 +508,7 @@ fn a_persons_open_still_asks_for_the_password_after_answering_save_changes() {
     app.run("ui.saveChanges", json!({"answer":"dontSave"})).unwrap();
     answer_open(&requests, &test_passphrase("encrypted document"));
     app.settle_cloud();
-    assert!(matches!(app.dialog, Some(Dialog::Password { .. })));
+    assert!(app.dialog_host.open_dialogs().iter().any(|d| d.key.as_deref() == Some("password")));
 }
 
 #[test]
@@ -542,7 +523,7 @@ fn cloud_open_prompts_for_the_docx_password_and_the_next_save_keeps_it() {
     reply.send(Ok(CloudResponse::Open { revision: 2, bytes })).unwrap();
     app.settle_cloud();
     assert_eq!(app.session.document_id(), original);
-    assert!(matches!(app.dialog, Some(Dialog::Password { .. })));
+    assert!(app.dialog_host.open_dialogs().iter().any(|d| d.key.as_deref() == Some("password")));
     assert!(app.execute("ui.cloudApply", json!({"password":test_passphrase("incorrect")})).is_err());
     assert_eq!(app.session.document_id(), original);
     app.execute("ui.cloudApply", json!({"password":correct})).unwrap();
@@ -557,21 +538,10 @@ fn cloud_open_prompts_for_the_docx_password_and_the_next_save_keeps_it() {
 
 #[test]
 fn an_old_picker_failure_keeps_the_newer_cloud_open_and_the_unsaved_buffer() {
-    use crate::async_saves::{AsyncSaves, SaveOutcome};
-
     for late_prompt in [false, true] {
         let (mut app, requests, _, _) = app();
-        let saves = AsyncSaves::default();
-        let ticket = Rc::new(Cell::new(None));
-        app.services.async_saves = Some(saves.clone());
-        app.services.download = Some(Box::new({
-            let saves = saves.clone();
-            let ticket = Rc::clone(&ticket);
-            move |_, _| {
-                ticket.set(Some(saves.start()));
-                Ok(())
-            }
-        }));
+        let files = Arc::new(ScriptedFiles::held().in_browser());
+        app = app.with_host(host(files.clone()));
         let (request, reply) = {
             app.run("ui.cloudRefresh", json!({})).unwrap();
             next(&requests)
@@ -598,10 +568,10 @@ fn an_old_picker_failure_keeps_the_newer_cloud_open_and_the_unsaved_buffer() {
         let (request, reply) = next(&requests);
         assert_eq!(request, CloudRequest::Open { id: "new".into() });
 
-        saves.finish(ticket.get().unwrap(), SaveOutcome::Failed("test write error".into()));
-        app.settle_async_saves();
+        files.answer(Picked::Failed("test write error".into()));
+        app.settle_saves();
         assert!(app.session.dirty, "the original picker failure still restores dirty state");
-        assert!(app.dialog.is_none(), "the old navigation cannot prompt again");
+        assert!(app.dialog_host.is_empty(), "the old navigation cannot prompt again");
         reply.send(Ok(CloudResponse::Open { revision: 1, bytes: docx("newer open") })).unwrap();
         app.settle_cloud();
         assert_eq!(app.session.doc.plain_text(StoryRef::Body), "newer open");

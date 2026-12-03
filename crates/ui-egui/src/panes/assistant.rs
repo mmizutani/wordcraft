@@ -105,20 +105,19 @@ fn picker(app: &mut WordApp, ui: &mut Ui, t: &Tokens) {
     ui.horizontal(|ui| {
         let label = ui.label(tl!("Assistant:"));
         let shown = current.as_ref().map(|o| o.label.clone()).unwrap_or_default();
-        let combo =
-            craft_ui::ComboBox::from_id_salt("assistant_backend").selected_text(shown).width(ui.available_width().max(80.0)).show_ui(ui, |ui| {
-                for o in &offers {
-                    let ready = o.readiness == Readiness::Ready;
-                    let text = if ready {
-                        o.label.clone()
-                    } else {
-                        fmt(tl!("{assistant} ({state})"), &[("assistant", &o.label), ("state", tl!(readiness_word(&o.readiness)))])
-                    };
-                    if ui.selectable_label(current.as_ref().is_some_and(|c| c.id == o.id), text).clicked() {
-                        let _ = app.run("assist.backend", json!({"id": o.id}));
-                    }
+        let combo = egui::ComboBox::from_id_salt("assistant_backend").selected_text(shown).width(ui.available_width().max(80.0)).show_ui(ui, |ui| {
+            for o in &offers {
+                let ready = o.readiness == Readiness::Ready;
+                let text = if ready {
+                    o.label.clone()
+                } else {
+                    fmt(tl!("{assistant} ({state})"), &[("assistant", &o.label), ("state", tl!(readiness_word(&o.readiness)))])
+                };
+                if ui.selectable_label(current.as_ref().is_some_and(|c| c.id == o.id), text).clicked() {
+                    let _ = app.run("assist.backend", json!({"id": o.id}));
                 }
-            });
+            }
+        });
         combo.response.labelled_by(label.id);
     });
     if let Some(o) = &current {
@@ -169,7 +168,7 @@ fn who(app: &mut WordApp, ui: &mut Ui, t: &Tokens) {
     }
     ui.horizontal(|ui| {
         let label = ui.label(tl!("Role:"));
-        let combo = craft_ui::ComboBox::from_id_salt("assistant_role").selected_text(tl!(role_label(role))).width(140.0).show_ui(ui, |ui| {
+        let combo = egui::ComboBox::from_id_salt("assistant_role").selected_text(tl!(role_label(role))).width(140.0).show_ui(ui, |ui| {
             for r in AssistantPrefs::ROLES {
                 if ui.selectable_label(r == role, tl!(role_label(r))).clicked() {
                     app.assist.role = Some(r);
@@ -501,7 +500,7 @@ fn actions(app: &mut WordApp, ui: &mut Ui) {
 
 /// A small button for writing action `id`, greyed out with the reason in its tooltip.
 fn action_button(ui: &mut Ui, app: &WordApp, label: &str, id: &str) -> egui::Response {
-    let r = ui.add_enabled(crate::widgets::enabled(app, id), egui::Button::new(RichText::new(tl!(label)).small()));
+    let r = ui.add_enabled(crate::app::command_board::command_enabled(app, id), egui::Button::new(RichText::new(tl!(label)).small()));
     match app.session.why_disabled(id) {
         Some(why) => r.on_disabled_hover_text(tl!(why)),
         None => r,
@@ -554,12 +553,12 @@ fn prompt(app: &mut WordApp, ui: &mut Ui, t: &Tokens) {
         app.assist.focus_prompt -= 1;
         r.request_focus();
         // The page doesn't take the keyboard back (a click on the ribbon hands it there).
-        app.canvas.want_focus = false;
+        app.canvas.focus_pending = false;
     }
     let enter = r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.is_none());
     let id = if drafting { "assist.draft" } else { "assist.ask" };
     let reading = crate::assist::sources_being_read(app);
-    let can_send = !busy && !reading && !app.assist.prompt.trim().is_empty() && crate::widgets::enabled(app, id);
+    let can_send = !busy && !reading && !app.assist.prompt.trim().is_empty() && crate::app::command_board::command_enabled(app, id);
     let menus = crate::assist::models::menus(app);
     ui.horizontal_wrapped(|ui| {
         let send_button = ui.add_enabled(can_send, egui::Button::new(if drafting { tl!("Write") } else { tl!("Send") }));
@@ -605,7 +604,7 @@ fn model_menus(app: &mut WordApp, ui: &mut Ui, t: &Tokens, menus: &Menus, busy: 
     if menus.has_models() {
         let label = ui.label(RichText::new(tl!("Model:")).small().color(t.text_dim));
         let shown = menus.running_model.clone().unwrap_or_else(|| tl!("Default").to_string());
-        let combo = craft_ui::ComboBox::from_id_salt("assistant_model").selected_text(shown).width(MENU_WIDTH).truncate().show_ui(ui, |ui| {
+        let combo = egui::ComboBox::from_id_salt("assistant_model").selected_text(shown).width(MENU_WIDTH).truncate().show_ui(ui, |ui| {
             let default = match &menus.default_model {
                 Some(model) => fmt(tl!("Default ({model})"), &[("model", model)]),
                 None => tl!("Default").to_string(),
@@ -633,7 +632,7 @@ fn model_menus(app: &mut WordApp, ui: &mut Ui, t: &Tokens, menus: &Menus, busy: 
         let label = ui.label(RichText::new(tl!("Effort:")).small().color(t.text_dim));
         let shown = menus.efforts.iter().find(|e| menus.effort.as_deref() == Some(e.id.as_str()));
         let shown = shown.map_or_else(|| tl!("Default").to_string(), |row| effort_name(row).to_string());
-        let combo = craft_ui::ComboBox::from_id_salt("assistant_effort").selected_text(shown).width(MENU_WIDTH).truncate().show_ui(ui, |ui| {
+        let combo = egui::ComboBox::from_id_salt("assistant_effort").selected_text(shown).width(MENU_WIDTH).truncate().show_ui(ui, |ui| {
             // With no level to tag as the default, a row of its own goes back to it.
             if !menus.efforts.iter().any(|e| e.is_default) && ui.selectable_label(menus.effort.is_none(), tl!("Default")).clicked() {
                 let _ = app.run("assist.effort", json!({"level": null}));

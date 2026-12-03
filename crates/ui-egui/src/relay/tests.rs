@@ -8,9 +8,10 @@ use wordcraft_doc::Document;
 use wordcraft_engine::Session;
 use wordcraft_engine::room::Lobby;
 
-use crate::control::{self, ControlRequest, Outcome};
+use crate::control::{self, ControlRequest};
 use crate::share_page::Join;
 use crate::{Services, WordApp};
+use craft::automation::control::Reply;
 
 const TOKEN: &str = "relay-token-for-tests-0123456789abcdef";
 
@@ -26,8 +27,8 @@ fn window(lobby: &Lobby, dir: Option<&std::path::Path>) -> WordApp {
 fn call(a: &mut WordApp, method: &str, params: Value) -> Value {
     let (req, _reply) = ControlRequest::new(method, params);
     match control::handle(a, &egui::Context::default(), &req) {
-        Outcome::Done(v) => v,
-        Outcome::Screenshot { .. } => panic!("{method} took a screenshot"),
+        Reply::Done(v) => v,
+        _ => panic!("{method} did not reply immediately"),
     }
 }
 

@@ -275,13 +275,9 @@ fn faked(h: &mut egui_kittest::Harness<'static, WordApp>, method: &str, params: 
 fn faked_for(h: &mut egui_kittest::Harness<'static, WordApp>, method: &str, params: serde_json::Value, steps: usize) {
     let (req, _rx) = crate::control::ControlRequest::new(method, params);
     let ctx = h.ctx.clone();
-    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), crate::control::Outcome::Done(_)), "{method} is queued");
+    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), craft::automation::control::Reply::AfterInput), "{method} is queued");
     for _ in 0..steps {
-        let ctx = h.ctx.clone();
-        let mut raw = std::mem::take(h.input_mut());
-        h.state_mut().raw_input_hook(&ctx, &mut raw);
-        *h.input_mut() = raw;
-        h.step();
+        crate::test_harness::frame(h);
     }
 }
 

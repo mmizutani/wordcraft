@@ -770,6 +770,55 @@ fn selected_table<'a>(doc: &'a Document, a: &Pos, b: &Pos) -> Option<&'a Block> 
     None
 }
 
+/// Whole blocks crossing containers use the same coverage rule as `Document::copy_range`.
+fn cross_container_chars<'a>(doc: &'a Document, a: &Pos, b: &Pos, paths: Vec<Path>) -> Option<Box<dyn Iterator<Item = char> + 'a>> {
+    let common = a.path.0.iter().zip(&b.path.0).take_while(|(x, y)| x == y).count();
+    let level = common.saturating_sub(common % 3);
+    let (first, last) = (*a.path.0.get(level)? as usize, *b.path.0.get(level)? as usize);
+    if first >= last {
+        return None;
+    }
+    let prefix = a.path.0.get(..level)?.to_vec();
+    let mut first_path = prefix.clone();
+    first_path.push(u32::try_from(first).ok()?);
+    let blocks = doc.container(a.story, &Path(first_path))?;
+    let (a, b) = (a.clone(), b.clone());
+    Some(Box::new(blocks.iter().enumerate().skip(first).take(last.saturating_sub(first).saturating_add(1)).flat_map(move |(i, block)| {
+        let mut path = prefix.clone();
+        path.push(u32::try_from(i).unwrap_or(u32::MAX));
+        let endpoint = if i == first {
+            Some((&a, false))
+        } else if i == last {
+            Some((&b, true))
+        } else {
+            None
+        };
+        let covered = match endpoint {
+            None => true,
+            Some((at, end)) => {
+                let at_edge = if end { doc.para_at(at).is_some_and(|p| at.off == p.len()) } else { at.off == 0 };
+                at_edge
+                    && (at.path.0.len() == level + 1
+                        || (!wordcraft_doc::edit::deeper_than_walk(block, level / 3)
+                            && wordcraft_doc::edit::edge_para_in_block(block, &mut path.clone(), level / 3, end).as_ref() == Some(&at.path)))
+            }
+        };
+        if covered {
+            return block_chars(block, level / 3);
+        }
+        let paths = paths.iter().filter(|p| p.0.starts_with(&path)).cloned().collect();
+        Box::new(paragraph_selection_chars(doc, a.clone(), b.clone(), paths)) as Box<dyn Iterator<Item = char>>
+    })))
+}
+
+fn paragraph_selection_chars<'a>(doc: &'a Document, a: Pos, b: Pos, paths: Vec<Path>) -> impl Iterator<Item = char> + 'a {
+    paths.into_iter().flat_map(move |path| {
+        let Some(p) = doc.para(a.story, &path) else { return Box::new(std::iter::empty()) as Box<dyn Iterator<Item = char>> };
+        Box::new(final_chars(p, if path == a.path { a.off } else { 0 }, if path == b.path { b.off } else { p.len() }).chain(std::iter::once('\n')))
+            as Box<dyn Iterator<Item = char>>
+    })
+}
+
 /// Match copy_range's partial paragraphs and whole-table cases without copying a fragment.
 fn selection_chars<'a>(doc: &'a Document, a: &Pos, b: &Pos, paths: Vec<Path>) -> impl Iterator<Item = char> + 'a {
     let chars: Box<dyn Iterator<Item = char> + 'a> = if a.story != b.story {
@@ -787,14 +836,7 @@ fn selection_chars<'a>(doc: &'a Document, a: &Pos, b: &Pos, paths: Vec<Path>) ->
     } else if let Some(table) = selected_table(doc, a, b) {
         block_chars(table, 0)
     } else {
-        let (a, b) = (a.clone(), b.clone());
-        Box::new(paths.into_iter().flat_map(move |path| {
-            let Some(p) = doc.para(a.story, &path) else { return Box::new(std::iter::empty()) as Box<dyn Iterator<Item = char>> };
-            Box::new(
-                final_chars(p, if path == a.path { a.off } else { 0 }, if path == b.path { b.off } else { p.text.len() })
-                    .chain(std::iter::once('\n')),
-            ) as Box<dyn Iterator<Item = char>>
-        }))
+        cross_container_chars(doc, a, b, paths.clone()).unwrap_or_else(|| Box::new(paragraph_selection_chars(doc, a.clone(), b.clone(), paths)))
     };
     // Document::final_text removes exactly the final paragraph/row separator.
     let mut chars = chars.peekable();

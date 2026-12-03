@@ -12,8 +12,13 @@ workspace = true
 wordcraft-doc = { workspace = true }
 wordcraft-engine = { workspace = true }
 wordcraft-render = { workspace = true }
-wordcraft-control-key = { workspace = true }
 # The Streamable HTTP endpoint's server (#75).
 wordcraft-http = { workspace = true }
+craft-mcp-server = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
+
+# The native invite-aware control bridge and shared token validation.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wordcraft-control-key = { workspace = true }
+craft = { workspace = true, features = ["automation"] }
