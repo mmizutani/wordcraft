@@ -16,6 +16,7 @@ SNIPPET_PATH = "snippets/eframe-1234/inline0.js"
 SNIPPET = "function egui_text_agent_activate(session) { session.active = true; }"
 GLUE = f"""import {{ egui_text_agent_activate }} from './{SNIPPET_PATH}';
 import * as import1 from "./{SNIPPET_PATH}"
+const imports = {{ './{SNIPPET_PATH}': import1 }};
 async function __wbg_init() {{}}
 export {{ __wbg_init as default }};
 """
@@ -62,12 +63,16 @@ class ExportHtmlTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(list(self.output.parent.iterdir()), [self.output])
         page = self.output.read_text(encoding="utf-8")
-        payload, = re.findall(r'id="wordcraft_wasm">([A-Za-z0-9+/=]+)</script>', page)
+        payload, = re.findall(r"fetch\('data:application/gzip;base64,([A-Za-z0-9+/=]+)'\)", page)
         self.assertEqual(gzip.decompress(base64.b64decode(payload, validate=True)), WASM)
-        self.assertIn("export { __wbg_init as default };", page)
-        self.assertEqual(page.count(SNIPPET), 1)
-        self.assertIn("const { egui_text_agent_activate } =", page)
-        self.assertIn("const import1 =", page)
+        glue_payload, = re.findall(r"import init from 'data:text/javascript;base64,([A-Za-z0-9+/=]+)'", page)
+        glue = base64.b64decode(glue_payload, validate=True).decode("utf-8")
+        snippet_payload = base64.b64encode(f"export {SNIPPET}\n".encode("utf-8")).decode("ascii")
+        snippet_url = f"'data:text/javascript;base64,{snippet_payload}'"
+        self.assertIn(f"import {{ egui_text_agent_activate }} from {snippet_url};", glue)
+        self.assertIn(f"import * as import1 from {snippet_url}", glue)
+        self.assertIn(f"const imports = {{ './{SNIPPET_PATH}': import1 }};", glue)
+        self.assertIn("export { __wbg_init as default };", glue)
         self.assertIn('href="data:image/x-icon;base64,aWNvbg=="', page)
         self.assertIn('id="wordcraft_canvas"', page)
         self.assertIn("Apache License", page)

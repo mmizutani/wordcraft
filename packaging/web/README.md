@@ -53,7 +53,8 @@ python3 packaging/web/export-html.py --from-dist dist/web -o dist/single-html/in
   runs inline JavaScript and WebAssembly, and permits downloads if you need Save or Export.
   Verify these in the target preview before sharing it. If you control a restrictive Content
   Security Policy, allow the inline script and style by hash, WebAssembly compilation via
-  `wasm-unsafe-eval`, and `data:` for the icon.
+  `wasm-unsafe-eval`, and `data:` in `script-src`, `connect-src` and `img-src` for the embedded
+  browser modules, compressed WebAssembly and icon.
   [Claude Artifacts](https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them)
 
 ## Any path works

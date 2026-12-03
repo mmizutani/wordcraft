@@ -22,31 +22,19 @@ TRUNK_MODULE = re.compile(
     re.DOTALL,
 )
 SNIPPET_IMPORT = re.compile(
-    r"^import (?:(?:\* as (?P<namespace>\w+))|(?P<named>\{[\w, ]+\})) from "
-    r"['\"]\./(?P<path>snippets/[\w-]+/inline\d+\.js)['\"];?$",
+    r"^(?P<binding>import (?:\* as \w+|\{[\w, ]+\}) from )"
+    r"['\"]\./(?P<path>snippets/[\w-]+/inline\d+\.js)['\"](?P<end>;?)$",
     re.MULTILINE,
 )
 MODULE_DEPENDENCY = re.compile(r"(?m)^\s*(?:import\b(?!\s*\.)|export\s.*\bfrom\s*['\"])")
-BOOTSTRAP = """
-try {
-    const payload = document.getElementById("wordcraft_wasm");
-    const binary = atob(payload.textContent);
-    payload.remove();
-    const compressed = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) compressed[i] = binary.charCodeAt(i);
-    const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
-    const module_or_path = new Response(stream, { headers: { "Content-Type": "application/wasm" } });
-    const wasm = await __wbg_init({ module_or_path });
-    dispatchEvent(new CustomEvent("TrunkApplicationStarted", { detail: { wasm } }));
-} catch (error) {
-    document.getElementById("wordcraft_loading").textContent = `Could not start WordCraft: ${error.message}`;
-    console.error(error);
-}
-"""
 
 
 def encode(data):
     return base64.b64encode(data).decode("ascii")
+
+
+def module_url(source):
+    return f"data:text/javascript;base64,{encode(source.encode('utf-8'))}"
 
 
 def license_text(site):
@@ -59,29 +47,20 @@ def license_text(site):
 
 
 def inline_glue(site, glue):
+    if "__wbg_init as default" not in glue or MODULE_DEPENDENCY.search(SNIPPET_IMPORT.sub("", glue)):
+        raise ValueError("unexpected imports or initializer in wasm-bindgen glue")
     snippets = {}
 
     def inline_import(match):
         path = match["path"]
         if path not in snippets:
-            # shortcut: eframe snippets export plain functions, use an ES module bundler if they become modules with dependencies.
             source = (site / path).read_text(encoding="utf-8")
-            exports = re.findall(r"(?m)^export function (\w+)\(", source)
-            body = re.sub(r"(?m)^export (?=function )", "", source)
-            if not exports or re.search(r"(?m)^\s*(?:import|export)\b", body):
-                raise ValueError(f"unsupported wasm-bindgen snippet: {path}")
-            binding = f"wordcraftSnippet{len(snippets)}"
-            module = f"const {binding} = (() => {{\n{body}\nreturn {{ {', '.join(exports)} }};\n}})();"
-            snippets[path] = binding, module
-        return f"const {match['namespace'] or match['named']} = {snippets[path][0]};"
+            if MODULE_DEPENDENCY.search(source):
+                raise ValueError(f"unsupported wasm-bindgen snippet dependency: {path}")
+            snippets[path] = module_url(source)
+        return f"{match['binding']}'{snippets[path]}'{match['end']}"
 
-    glue = SNIPPET_IMPORT.sub(inline_import, glue)
-    if "__wbg_init as default" not in glue or MODULE_DEPENDENCY.search(glue):
-        raise ValueError("unexpected imports or initializer in wasm-bindgen glue")
-    glue = "\n".join([*(code for _, code in snippets.values()), glue])
-    if "</script" in glue.lower():
-        raise ValueError("wasm-bindgen glue cannot be embedded in an inline script")
-    return glue, snippets.keys()
+    return SNIPPET_IMPORT.sub(inline_import, glue), snippets.keys()
 
 
 def bundle(site):
@@ -111,13 +90,15 @@ def bundle(site):
                 return f'<link rel="icon" href="data:image/x-icon;base64,{encode((site / name).read_bytes())}">'
         raise ValueError(f"unexpected link in Trunk index.html: {tag}")
 
-    # Insert the large payload after rewriting links and keep it out of the JS source.
     before = re.sub(r"<link\b[^>]*>", inline_link, page[:module.start()])
     after = re.sub(r"<link\b[^>]*>", inline_link, page[module.end():])
     payload = encode(gzip.compress(wasm, compresslevel=9, mtime=0))
+    # Reuse Trunk's generated gzip loader even when the input build used an older Trunk.
+    loader = Path(__file__).with_name("trunk-gzip-loader.js").read_text(encoding="utf-8")
+    loader = loader.replace("'./wordcraft-web.js'", f"'{module_url(glue)}'")
+    loader = loader.replace("'./wordcraft-web_bg.wasm'", f"'data:application/gzip;base64,{payload}'")
     return (
-        f'{before}<script type="application/octet-stream" id="wordcraft_wasm">{payload}</script>\n'
-        f'<script type="module">\n{glue}\n{BOOTSTRAP}</script>\n'
+        f'{before}<script type="module">\n{loader}</script>\n'
         f'<template id="wordcraft_licenses"><pre>{license_text(site)}</pre></template>{after}'
     )
 
