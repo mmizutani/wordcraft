@@ -243,7 +243,7 @@ impl WordApp {
     }
 
     pub(crate) fn cancel_cloud_close(&mut self, held: bool) {
-        if held || self.closing.as_ref().is_some_and(|c| matches!(c.then.as_str(), "ui.cloudOpen" | "ui.cloudApply")) {
+        if held || self.closing.as_ref().is_some_and(|c| matches!(c.then.as_str(), "ui.cloudOpen" | "ui.cloudOpenRoom" | "ui.cloudApply")) {
             self.cancel_closing();
         }
     }

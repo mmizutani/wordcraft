@@ -362,9 +362,14 @@ impl WordApp {
             self.applied_editing = Some((lang, editing));
         }
         self.settle_saves();
+        if ctx.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(true)))) {
+            self.nudge_cloud_room();
+        }
         self.settle_cloud();
-        if self.cloud.request_pending() {
+        if self.cloud.request_pending() || self.cloud_room_request_pending() {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        } else if self.cloud_room_polling() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(350));
         }
         let native = self.windows.native();
         if native {

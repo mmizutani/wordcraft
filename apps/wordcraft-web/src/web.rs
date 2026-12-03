@@ -46,6 +46,10 @@ pub fn start() {
         let app_bridge = bridge.clone();
         let cloud_enabled =
             bridge.is_none() && document.query_selector("meta[name=wordcraft-cloud-documents][content=enabled]").ok().flatten().is_some();
+        let room = cloud_enabled
+            .then(|| query_param("room"))
+            .flatten()
+            .filter(|id| id.len() == 32 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
         let assistant_key = bridge.is_none().then(|| local_assistant::launch_key(&document)).flatten();
         let dirty = Rc::new(Cell::new(false));
         let mut options = eframe::WebOptions::default();
@@ -118,7 +122,7 @@ pub fn start() {
                     let (intake, sender) = FileIntake::new(Wake::new(waker(&ctx)));
 
                     // In host mode the parent sends the document to edit; no sample meanwhile.
-                    let sample = app_bridge.is_none() && query().contains("sample");
+                    let sample = room.is_none() && app_bridge.is_none() && query().contains("sample");
                     let doc = if sample { wordcraft_engine::sample::sample_document() } else { wordcraft_engine::blank_document(&region) };
                     let mut session = Session::new(doc);
                     session.system_region = region;
@@ -128,6 +132,7 @@ pub fn start() {
                         bridge.connect(&mut services, sender.clone());
                     } else if cloud_enabled {
                         services.cloud = Some(crate::cloud::service(cc.egui_ctx.clone()));
+                        services.cloud_room_base_url = room_base_url();
                     }
                     if let Some(key) = assistant_key {
                         services.local_assistant = Some(local_assistant::service(cc.egui_ctx.clone(), key));
@@ -146,6 +151,11 @@ pub fn start() {
                     // No document to show: start on File › Home, as the desktop app does (#766).
                     if !sample {
                         app.start_screen();
+                    }
+                    if let Some(id) = room
+                        && let Err(error) = app.run("ui.cloudOpenRoom", serde_json::json!({"id": id}))
+                    {
+                        app.status(error);
                     }
                     // The host's name for the user signs this visit's work, but isn't stored as the
                     // browser's own preference, which a visit outside the host would restore.
@@ -196,6 +206,11 @@ fn copy_out(ctx: &egui::Context, flavors: &[Flavor]) -> Result<usize, ClipboardE
     let (index, text) = flavors.iter().enumerate().find(|(_, f)| f.mime == TEXT).ok_or(ClipboardError::NoFormat)?;
     ctx.copy_text(String::from_utf8_lossy(&text.data).into_owned());
     Ok(index)
+}
+
+fn room_base_url() -> Option<String> {
+    let location = web_sys::window()?.location();
+    Some(format!("{}{}", location.origin().ok()?, location.pathname().ok()?))
 }
 
 /// Wraps the app to read dropped files asynchronously (browsers can't read them synchronously)

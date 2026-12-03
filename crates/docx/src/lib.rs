@@ -80,6 +80,24 @@ pub fn read_with(bytes: &[u8], opts: &ReadOptions) -> Result<wordcraft_doc::Docu
     Ok(doc)
 }
 
+/// Most ZIP entries a package may declare, as the DOCX reader itself allows.
+const MAX_ENTRIES: usize = 20_000;
+
+/// Read an unencrypted DOCX with a caller-supplied limit on the total decompressed bytes.
+/// The reader also applies its usual per-part, entry count, and XML limits.
+pub fn read_bounded(bytes: &[u8], max_expanded_bytes: u64) -> Result<wordcraft_doc::Document, DocxError> {
+    if is_encrypted(bytes) {
+        return Err(DocxError::PasswordRequired);
+    }
+    // Inflate the package once within the caller's budget before the reader does, so a package
+    // that expands past it is refused instead of reaching the reader's larger default limit.
+    let limits = craft_opc::Limits::new(MAX_ENTRIES, max_expanded_bytes, max_expanded_bytes);
+    if let Err(error) = craft_opc::Package::open(bytes, &limits) {
+        return Err(if error.is_limit() { DocxError::Limit(error.to_string()) } else { DocxError::Zip(error.to_string()) });
+    }
+    read_with(bytes, &ReadOptions::default())
+}
+
 /// Read a Word XML file (`.xml`).
 pub fn read_xml(bytes: &[u8]) -> Result<wordcraft_doc::Document, DocxError> {
     let shared = craft_docx::read_xml(bytes)?;

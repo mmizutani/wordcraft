@@ -4,6 +4,8 @@
 pub struct Services {
     /// Hosted editor: private DOCX library and explicit cloud saves.
     pub cloud: Option<crate::cloud::CloudService>,
+    /// Hosted editor URL without a query, used to copy links to shared documents.
+    pub cloud_room_base_url: Option<String>,
     /// Local web editor: connection and selected-text rewrite through its loopback server.
     pub local_assistant: Option<crate::local_assistant::Service>,
     /// Printing: the print job layer over the host's jobs (desktop printers, the browser's print
