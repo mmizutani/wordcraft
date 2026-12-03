@@ -1,15 +1,16 @@
-//! JSON-RPC 2.0 framing and the MCP lifecycle / tools / resources methods.
+//! WordCraft's MCP server: the shared `craft_mcp_server` core (JSON-RPC framing, the lifecycle,
+//! `tools/*` and `resources/*`) around WordCraft's own tools, resources and instructions.
 
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, Write};
 
+use craft_mcp_server::{Contents, Info, Options, Tools};
 use serde_json::{Value, json};
 
 use crate::backend::Backend;
 use crate::tools::{call_tool, tool_definitions};
 
-/// The MCP revision a client gets from `initialize` (the handshake era, up to 2025-06-18).
-pub const PROTOCOL_VERSION: &str = "2025-06-18";
-const SUPPORTED_VERSIONS: &[&str] = &[PROTOCOL_VERSION, "2025-03-26", "2024-11-05"];
+/// The MCP revision we implement.
+pub use craft_mcp_server::PROTOCOL_VERSION;
 /// The stateless revision: no `initialize`, every request names its version in `_meta`
 /// (`io.modelcontextprotocol/protocolVersion`), and `server/discover` says what the server is.
 pub const STATELESS_VERSION: &str = "2026-07-28";
@@ -24,8 +25,6 @@ const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
-const RESOURCE_NOT_FOUND: i64 = -32002;
-/// A request naming a revision the server doesn't speak (2026-07-28).
 pub const UNSUPPORTED_VERSION: i64 = -32022;
 
 const INSTRUCTIONS: &str = "WordCraft is a word processor (a Microsoft Word clone). Every action is a command: find ids and \
@@ -44,7 +43,7 @@ pub const COMMANDS_URI: &str = "wordcraft://commands";
 /// Longest request line accepted on stdin.
 pub const MAX_REQUEST_LINE: usize = 1 << 20;
 
-/// One bounded line read ([`read_bounded_line`]).
+/// One bounded line read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BoundedLine {
     Eof,
@@ -54,12 +53,10 @@ pub enum BoundedLine {
 }
 
 /// Read one line of at most `max` bytes (excluding the newline) without buffering more than
-/// `max + 1` bytes; an over-long line is skipped up to its newline. A line that isn't UTF-8 is
-/// an [`std::io::ErrorKind::InvalidData`] error, after which the next line can be read. The
-/// built-in assistant reads its ACP agents' lines with it too.
+/// `max + 1` bytes; an over-long line is skipped up to its newline.
 pub fn read_bounded_line(reader: &mut impl BufRead, max: usize) -> std::io::Result<BoundedLine> {
     let mut buf = Vec::new();
-    reader.by_ref().take(max as u64 + 1).read_until(b'\n', &mut buf)?;
+    std::io::Read::take(&mut *reader, max as u64 + 1).read_until(b'\n', &mut buf)?;
     if buf.is_empty() {
         return Ok(BoundedLine::Eof);
     }
@@ -87,11 +84,53 @@ pub fn read_bounded_line(reader: &mut impl BufRead, max: usize) -> std::io::Resu
     String::from_utf8(buf).map(BoundedLine::Line).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
+/// WordCraft's tools, resources and instructions over one backend, for the shared server.
+struct WordcraftTools {
+    backend: Box<dyn Backend>,
+}
+
+impl Tools for WordcraftTools {
+    fn instructions(&self) -> String {
+        format!(
+            "{INSTRUCTIONS} Backend: {}. Community: https://discord.gg/artcraft · https://getartcraft.com/apps/wordcraft · https://github.com/storytold/wordcraft",
+            self.backend.describe()
+        )
+    }
+
+    fn list(&mut self) -> Vec<Value> {
+        match tool_definitions() {
+            Value::Array(tools) => tools,
+            _ => Vec::new(),
+        }
+    }
+
+    fn call(&mut self, name: &str, args: &Value) -> Value {
+        call_tool(self.backend.as_mut(), name, args).to_value()
+    }
+
+    fn resources(&self) -> Vec<Value> {
+        vec![
+            json!({"uri": DOC_URI, "name": "document", "title": "Active document", "description": "Blocks, text, formatting, sections, parts and selection of the document (document.inspect)", "mimeType": "application/json"}),
+            json!({"uri": COMMANDS_URI, "name": "commands", "title": "Commands", "description": "Every command: id, label, ribbon location, shortcut, params, enabled (engine.commands)", "mimeType": "application/json"}),
+        ]
+    }
+
+    fn read_resource(&mut self, uri: &str) -> Option<Result<Contents, String>> {
+        let method = match uri {
+            DOC_URI => "document.inspect",
+            COMMANDS_URI => "engine.commands",
+            _ => return None,
+        };
+        Some(self.backend.call(method, json!({})).and_then(|v| {
+            let text = capped_json(&v, true, reply_cap()).ok_or_else(|| too_large_note(reply_cap()))?;
+            Ok(Contents::Text { mime_type: "application/json".into(), text })
+        }))
+    }
+}
+
 /// An MCP server bound to one backend.
 pub struct Server {
-    backend: Box<dyn Backend>,
-    initialized: bool,
-    /// The longest reply line this server builds ([`Server::limit_replies`]).
+    inner: craft_mcp_server::Server<WordcraftTools>,
     max_reply: usize,
 }
 
@@ -180,7 +219,14 @@ const STATIC_TTL_MS: u64 = 60 * 60 * 1000;
 
 impl Server {
     pub fn new(backend: Box<dyn Backend>) -> Self {
-        Self { backend, initialized: false, max_reply: usize::MAX }
+        let info = Info { name: "wordcraft", title: "WordCraft", version: env!("CARGO_PKG_VERSION"), max_line: MAX_REQUEST_LINE };
+        let options = Options {
+            website_url: Some("https://getartcraft.com/apps/wordcraft".into()),
+            // Clients read every tool failure from the result, as before the shared core.
+            tool_errors_as_results: true,
+            strict_request_ids: true,
+        };
+        Self { inner: craft_mcp_server::Server::new(info, WordcraftTools { backend }).with_options(options), max_reply: usize::MAX }
     }
 
     /// Build no reply line longer than `max` bytes, and read none longer from the backend: an
@@ -188,16 +234,16 @@ impl Server {
     /// rather than being built whole first (`http::Endpoint`, whose answers are budgeted).
     pub fn limit_replies(&mut self, max: usize) {
         self.max_reply = max;
-        self.backend.limit_replies(max);
+        self.backend().limit_replies(max);
     }
 
     pub fn backend(&mut self) -> &mut dyn Backend {
-        self.backend.as_mut()
+        self.inner.tools().backend.as_mut()
     }
 
     /// Whether the client has sent `notifications/initialized`.
     pub fn is_initialized(&self) -> bool {
-        self.initialized
+        self.inner.is_initialized()
     }
 
     /// Serve newline-delimited JSON-RPC until `input` closes. Logs go to stderr only (stdout is
@@ -207,7 +253,7 @@ impl Server {
             let reply = match read_bounded_line(&mut input, MAX_REQUEST_LINE) {
                 Ok(BoundedLine::Eof) => break,
                 Ok(BoundedLine::Line(line)) => self.handle_line(&line),
-                Ok(BoundedLine::TooLong) => Some(error(Value::Null, INVALID_REQUEST, "request line too long").to_string()),
+                Ok(BoundedLine::TooLong) => Some(error(Value::Null, INVALID_REQUEST, "request too large").to_string()),
                 Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
                     Some(error(Value::Null, PARSE_ERROR, "request line is not UTF-8").to_string())
                 }
@@ -224,6 +270,9 @@ impl Server {
 
     /// Handle one line; returns the reply line (None for notifications and blank lines).
     pub fn handle_line(&mut self, line: &str) -> Option<String> {
+        if line.len() > MAX_REQUEST_LINE {
+            return Some(error(Value::Null, INVALID_REQUEST, "request too large").to_string());
+        }
         let line = line.trim();
         if line.is_empty() {
             return None;
@@ -231,72 +280,47 @@ impl Server {
         let max = self.max_reply;
         let _cap = CapFor::set(max);
         let reply = match serde_json::from_str::<Value>(line) {
+            Ok(Value::Array(batch)) if batch.is_empty() => Some(error(Value::Null, INVALID_REQUEST, "empty batch")),
+            Ok(Value::Array(batch)) if batch.len() > 1000 => Some(error(Value::Null, INVALID_REQUEST, "batch too large")),
             Ok(Value::Array(batch)) => {
-                // Batches were removed in 2025-06-18; still answer older clients sensibly.
-                if batch.is_empty() {
-                    Some(error(Value::Null, INVALID_REQUEST, "empty batch"))
-                } else {
-                    let replies: Vec<Value> = batch.into_iter().filter_map(|m| self.handle(m)).collect();
-                    (!replies.is_empty()).then_some(Value::Array(replies))
-                }
+                let replies: Vec<Value> = batch.into_iter().filter_map(|m| self.handle(m)).collect();
+                (!replies.is_empty()).then_some(Value::Array(replies))
             }
             Ok(msg) => self.handle(msg),
             Err(e) => Some(error(Value::Null, PARSE_ERROR, format!("parse error: {e}"))),
         };
-        reply.map(|r| match capped_json(&r, false, max) {
-            Some(text) => text,
-            None => error(r.get("id").cloned().unwrap_or(Value::Null), INTERNAL_ERROR, too_large_note(max)).to_string(),
+        reply.map(|r| {
+            capped_json(&r, false, max)
+                .unwrap_or_else(|| error(r.get("id").cloned().unwrap_or(Value::Null), INTERNAL_ERROR, too_large_note(max)).to_string())
         })
     }
 
     /// Handle one JSON-RPC message; `None` for notifications and responses.
     pub fn handle(&mut self, msg: Value) -> Option<Value> {
-        let Value::Object(o) = &msg else { return Some(error(Value::Null, INVALID_REQUEST, "message must be an object")) };
-        let id = o.get("id").cloned();
-        let Some(method) = o.get("method").and_then(Value::as_str) else {
-            // A response to a server→client request (we send none): ignore. Anything else is invalid.
-            if o.contains_key("result") || o.contains_key("error") {
-                return None;
+        if msg.get("jsonrpc").and_then(Value::as_str) == Some("2.0")
+            && let Some(version) = msg.get("params").and_then(stateless_version)
+        {
+            let id = msg.get("id").cloned()?;
+            if !(id.is_string() || id.is_number()) {
+                return Some(error(Value::Null, INVALID_REQUEST, "`id` must be a string or number"));
             }
-            return Some(error(id.unwrap_or(Value::Null), INVALID_REQUEST, "missing `method`"));
-        };
-        let params = o.get("params").cloned().unwrap_or(Value::Null);
-        let Some(id) = id else {
-            self.notification(method);
-            return None;
-        };
-        if !(id.is_string() || id.is_number()) {
-            return Some(error(Value::Null, INVALID_REQUEST, "`id` must be a string or number"));
-        }
-        if let Some(version) = stateless_version(&params) {
             if version != STATELESS_VERSION {
                 let mut e = error(id, UNSUPPORTED_VERSION, format!("protocol version {version} is not supported"));
                 e["error"]["data"] = json!({"supported": ALL_VERSIONS, "requested": version});
                 return Some(e);
             }
-            return Some(match self.stateless(method, &params) {
+            let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+            return Some(match self.stateless(method, &msg["params"]) {
                 Ok(r) => response(id, r),
                 Err((code, m)) => error(id, code, m),
             });
         }
-        Some(match self.request(method, &params) {
-            Ok(r) => response(id, r),
-            Err((code, m)) => error(id, code, m),
-        })
+        self.inner.handle(msg)
     }
-
-    fn notification(&mut self, method: &str) {
-        match method {
-            "notifications/initialized" => self.initialized = true,
-            "notifications/cancelled" | "notifications/progress" | "notifications/roots/list_changed" => {}
-            other => log::debug!("ignoring notification {other}"),
-        }
-    }
-
-    fn instructions(&self) -> String {
+    fn instructions(&mut self) -> String {
         format!(
             "{INSTRUCTIONS} Backend: {}. Community: https://discord.gg/artcraft · https://getartcraft.com/apps/wordcraft · https://github.com/storytold/wordcraft",
-            self.backend.describe()
+            self.backend().describe()
         )
     }
 
@@ -310,8 +334,8 @@ impl Server {
     /// The contents of resource `uri`, or `None` when there is none.
     fn read_resource(&mut self, uri: &str) -> Option<Result<Value, String>> {
         let v = match uri {
-            DOC_URI => self.backend.call("document.inspect", json!({})),
-            COMMANDS_URI => self.backend.call("engine.commands", json!({})),
+            DOC_URI => self.backend().call("document.inspect", json!({})),
+            COMMANDS_URI => self.backend().call("engine.commands", json!({})),
             _ => return None,
         };
         let max = reply_cap();
@@ -343,8 +367,11 @@ impl Server {
             }
             "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str).ok_or((INVALID_PARAMS, "missing tool `name`".to_string()))?;
-                let args = params.get("arguments").cloned().unwrap_or(Value::Null);
-                call_tool(self.backend.as_mut(), name, &args).to_value()
+                let args = params.get("arguments").filter(|v| !v.is_null()).cloned().unwrap_or(json!({}));
+                match craft_mcp_server::check_arguments(tool_definitions().as_array().map(Vec::as_slice).unwrap_or(&[]), name, &args) {
+                    Ok(()) => call_tool(self.backend(), name, &args).to_value(),
+                    Err(e) => crate::tools::ToolResult::error(e).to_value(),
+                }
             }
             "resources/list" => {
                 let mut r = json!({"resources": Self::resources()});
@@ -375,37 +402,6 @@ impl Server {
             }
         }
         Ok(result)
-    }
-
-    fn request(&mut self, method: &str, params: &Value) -> Result<Value, (i64, String)> {
-        match method {
-            "initialize" => {
-                let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or(PROTOCOL_VERSION);
-                let version = if SUPPORTED_VERSIONS.contains(&asked) { asked } else { PROTOCOL_VERSION };
-                Ok(json!({
-                    "protocolVersion": version,
-                    "capabilities": {"tools": {}, "resources": {}},
-                    "serverInfo": server_info(),
-                    "instructions": self.instructions(),
-                }))
-            }
-            "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({"tools": tool_definitions()})),
-            "tools/call" => {
-                let name = params.get("name").and_then(Value::as_str).ok_or((INVALID_PARAMS, "missing tool `name`".to_string()))?;
-                let args = params.get("arguments").cloned().unwrap_or(Value::Null);
-                Ok(call_tool(self.backend.as_mut(), name, &args).to_value())
-            }
-            "resources/list" => Ok(json!({"resources": Self::resources()})),
-            "resources/templates/list" => Ok(json!({"resourceTemplates": []})),
-            "resources/read" => {
-                let uri = params.get("uri").and_then(Value::as_str).ok_or((INVALID_PARAMS, "missing `uri`".to_string()))?;
-                let contents =
-                    self.read_resource(uri).ok_or((RESOURCE_NOT_FOUND, format!("resource not found: {uri}")))?.map_err(|e| (INTERNAL_ERROR, e))?;
-                Ok(json!({"contents": contents}))
-            }
-            other => Err((METHOD_NOT_FOUND, format!("method not found: {other}"))),
-        }
     }
 }
 

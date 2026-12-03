@@ -5,6 +5,8 @@
 //! channel and MCP run, so a program can do whatever the page does; the page only reads the
 //! room's state.
 
+use craft::ui::contract::{Bind, Entry, Props, Show};
+use craft::ui::pickers::Select;
 use egui::{RichText, Ui, vec2};
 use serde_json::{Value, json};
 use wordcraft_engine::agent_files::AgentFiles;
@@ -12,6 +14,10 @@ use wordcraft_engine::room::Role;
 
 use crate::WordApp;
 use crate::theme::{Tokens, medium, semibold};
+
+fn role_choices() -> [Entry<Role>; Role::ALL.len()] {
+    Role::ALL.map(|role| Entry::new(role, tl!(role_label(role))).description(tl!(role_note(role))))
+}
 
 /// What the Share page's invite form holds between frames. Not saved anywhere.
 #[derive(Debug)]
@@ -290,38 +296,21 @@ fn invite_form(app: &mut WordApp, ui: &mut Ui) {
             });
         });
         t.row(|r| {
-            let label = r.cell(|ui| ui.label(tl!("Role")));
+            r.cell(|ui| ui.label(tl!("Role")));
             r.cell(|ui| {
                 crate::rtl::vertical(ui, |ui| {
-                    let role = app.share_form.role;
-                    let combo =
-                        craft_ui::ComboBox::from_id_salt("share_invite_role").selected_text(tl!(role_label(role))).width(260.0).show_ui(ui, |ui| {
-                            for r in Role::ALL {
-                                if ui.selectable_label(r == role, tl!(role_label(r))).on_hover_text(tl!(role_note(r))).clicked() {
-                                    app.share_form.role = r;
-                                }
-                            }
-                        });
-                    combo.response.labelled_by(label.id);
+                    let roles = role_choices();
+                    Select::new(tl!("Role"), Bind::bound(&mut app.share_form.role), &roles).id_salt("share_invite_role").show(ui);
                     ui.label(RichText::new(tl!(role_note(app.share_form.role))).small().weak());
                 })
             });
         });
         t.row(|r| {
-            let label = r.cell(|ui| ui.label(tl!("Files")));
+            r.cell(|ui| ui.label(tl!("Files")));
             r.cell(|ui| {
-                let files = app.share_form.files;
-                let shown = FILE_CHOICES.iter().find(|(f, _)| *f == files).map_or("", |(_, l)| l);
-                let combo = craft_ui::ComboBox::from_id_salt("share_invite_files").selected_text(tl!(shown)).width(260.0).show_ui(ui, |ui| {
-                    for (f, l) in FILE_CHOICES {
-                        if ui.selectable_label(f == files, tl!(l)).clicked() {
-                            app.share_form.files = f;
-                        }
-                    }
-                });
-                combo
+                let files = FILE_CHOICES.map(|(value, label)| Entry::new(value, tl!(label)));
+                Select::new(tl!("Files"), Bind::bound(&mut app.share_form.files), &files).id_salt("share_invite_files").show(ui)
                     .response
-                    .labelled_by(label.id)
                     .on_hover_text(tl!("For an agent: which files its commands may read and write. Never more than File › Options › Agents allows."));
             });
         });
@@ -556,20 +545,12 @@ fn participants(app: &mut WordApp, ui: &mut Ui, state: &Value) {
                     if assistant.get(i).copied().unwrap_or(false) {
                         ui.label(tl!(role_label(row.role))).on_hover_text(tl!("The assistant's role is chosen in the Assistant pane."));
                     } else if row.invited {
-                        let combo = craft_ui::ComboBox::from_id_salt(("share_role", i))
-                            .selected_text(tl!(role_label(row.role)))
-                            .width(130.0)
-                            .show_ui(ui, |ui| {
-                                for role in Role::ALL {
-                                    if ui.selectable_label(role == row.role, tl!(role_label(role))).on_hover_text(tl!(role_note(role))).clicked()
-                                        && role != row.role
-                                    {
-                                        action = Some(("room.role", json!({"name": row.name, "role": role})));
-                                    }
-                                }
-                            });
                         let name = tl!("Role of {name}").replace("{name}", &row.name);
-                        combo.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &name));
+                        let roles = role_choices();
+                        let output = Select::new(name, Bind::given(row.role), &roles).id_salt(("share_role", i)).show(ui);
+                        if let Some(role) = output.events.committed() {
+                            action = Some(("room.role", json!({"name": row.name, "role": role})));
+                        }
                     } else {
                         ui.label(tl!(role_label(row.role)));
                     }

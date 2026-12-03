@@ -378,14 +378,7 @@ fn a_sign_in_without_plan_usage_says_so_and_the_next_one_asks_again() {
 
 /// The window drawn by kittest, at File's Options.
 fn harness(a: WordApp) -> egui_kittest::Harness<'static, WordApp> {
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1000.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1000.0)).build_eframe(move |_| a);
     h.run_steps(4);
     h
 }
@@ -395,8 +388,8 @@ fn harness(a: WordApp) -> egui_kittest::Harness<'static, WordApp> {
 fn frame(a: &mut WordApp, ctx: &egui::Context, events: Vec<egui::Event>) -> egui::accesskit::TreeUpdate {
     let time = ctx.input(|i| i.time) + 0.05;
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
-    let mut raw = egui::RawInput { focused: true, time: Some(time), screen_rect: Some(screen), events, ..Default::default() };
-    a.raw_input_hook(ctx, &mut raw);
+    let raw = egui::RawInput { focused: true, time: Some(time), screen_rect: Some(screen), events, ..Default::default() };
+    craft::ui::shell::embed::before_input(ctx, |out| a.frame_input(out));
     let mut out = ctx.run_ui(raw, |ui| {
         a.logic(ui.ctx());
         a.ui(ui);
@@ -423,9 +416,7 @@ fn spot(tree: &egui::accesskit::TreeUpdate, label: &str) -> Option<(f64, f64)> {
 fn a_faked_click_starts_no_sign_in() {
     let (folder, server) = (Folder::new(), serve());
     for place in ["options", "pane"] {
-        let ctx = egui::Context::default();
-        crate::theme::install_fonts(&ctx);
-        crate::theme::apply(&ctx, crate::theme::Appearance::Light);
+        let ctx = crate::test_harness::context();
         ctx.run_ui(egui::RawInput::default(), |_| {}).drop_without_applying_deltas();
         ctx.enable_accesskit();
         let mut a = window(&folder, &server);
@@ -441,10 +432,10 @@ fn a_faked_click_starts_no_sign_in() {
         }
         let (x, y) = spot(&tree, "Continue with ChatGPT").unwrap_or_else(|| panic!("{place}: the button is there"));
         let (req, _rx) = crate::control::ControlRequest::new("ui.click", json!({"x": x, "y": y}));
-        let crate::control::Outcome::Done(_) = crate::control::handle(&mut a, &ctx, &req) else { panic!("ui.click replies at once") };
+        let craft::automation::control::Reply::AfterInput = crate::control::handle(&mut a, &ctx, &req) else { panic!("ui.click replies at once") };
         for _ in 0..200 {
             frame(&mut a, &ctx, Vec::new());
-            if a.synthetic.is_empty() && !a.synthetic_pending {
+            if craft::ui::runtime::windows::WindowHost::of(&ctx).injected_idle() {
                 break;
             }
         }
@@ -601,11 +592,15 @@ fn an_agent_puts_no_sign_in_or_out_on_the_quick_access_toolbar() {
     a.execute("tools.customizeRibbon", json!({"layout": {"qat": ["assist.chatgpt.signOut", "file.save"]}})).unwrap();
     assert_eq!(a.session.ribbon.qat(), ["file.save"]);
     a.session.ribbon.qat = Some(vec!["assist.chatgpt.signOut".into()]);
-    crate::keytips::activate(&mut a);
-    crate::keytips::handle_key(&mut a, egui::Key::Num1);
-    crate::assist::tick(&mut a);
-    assert!(a.assist.chatgpt.sign_out.is_none(), "the person's Alt, 1 signed them out");
-    assert_eq!(status(&a), ChatGptStatus::SignedIn);
+    let mut h = harness(a);
+    h.key_press(egui::Key::F10);
+    h.run_steps(1);
+    assert!(h.state().keytips_active, "F10 reveals the ribbon keytips");
+    h.key_press(egui::Key::Num1);
+    h.run_steps(1);
+    crate::assist::tick(h.state_mut());
+    assert!(h.state().assist.chatgpt.sign_out.is_none(), "the person's Alt, 1 signed them out");
+    assert_eq!(status(h.state()), ChatGptStatus::SignedIn);
     assert!(folder.path().join(CREDENTIALS_FILE).exists());
 }
 

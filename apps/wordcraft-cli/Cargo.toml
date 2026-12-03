@@ -19,6 +19,7 @@ wordcraft-engine = { workspace = true }
 wordcraft-render = { workspace = true }
 wordcraft-mcp = { workspace = true }
 wordcraft-zotero = { workspace = true }
+wordcraft-validate = { workspace = true }
 serde_json = { workspace = true }
 sys-locale = "0.3"
 
@@ -26,5 +27,6 @@ sys-locale = "0.3"
 # The built-in assistant's ACP backend and its scripted agent, end to end through `mcp --connect`.
 wordcraft-assist = { workspace = true }
 wordcraft-fonts = { workspace = true }
+wordcraft-geom = { workspace = true, features = ["image"] }
 image = { workspace = true }
-zip = { workspace = true }
+craft-zip = { workspace = true }

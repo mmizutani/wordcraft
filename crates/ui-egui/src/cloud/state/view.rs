@@ -14,11 +14,11 @@ pub(crate) fn show_save(app: &mut WordApp, ui: &mut egui::Ui) {
             let name = app.cloud.draft_name.clone();
             if app.run("ui.cloudSave", json!({"name": name})).is_ok() {
                 app.ui.backstage = false;
-                app.canvas.want_focus = true;
+                app.canvas.focus_page_after_pass();
             }
         }
-        if let Some((message, _)) = &app.status_msg {
-            ui.label(message);
+        if let Some(message) = app.status_message() {
+            ui.label(message.text.as_str());
         }
         if ui.button(tl!("Download DOCX")).clicked() {
             let _ = app.run("ui.cloudDownload", json!({}));

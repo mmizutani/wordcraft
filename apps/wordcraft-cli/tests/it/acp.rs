@@ -259,7 +259,7 @@ fn the_agent_reaches_no_file_and_no_other_document() {
         Call::new("execute", json!({"command": "file.saveAs", "params": {"path": elsewhere}})),
         Call::new("execute", json!({"command": "file.open", "params": {"path": "/etc/hosts"}})),
         Call::new("execute", json!({"command": "file.new"})),
-        Call::new("execute", json!({"command": "text.insert", "params": {"text": "x"}, "doc": "Another document"})),
+        Call::new("execute", json!({"command": "text.insert", "params": {"text": "x"}, "doc": 999})),
         Call::new("execute", json!({"command": "mailings.recipients", "params": {"path": "/etc/passwd"}})),
         Call::new("get_text", json!({})),
     ];

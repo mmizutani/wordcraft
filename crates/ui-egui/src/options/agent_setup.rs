@@ -837,7 +837,14 @@ fn fields(ui: &mut Ui, t: &Tokens, d: &mut Draft, generation: u64, shows_all: bo
                     .desired_width(380.0)
                     .desired_rows(2)
                     .char_limit(MAX_ARGS);
-                edited |= ui.add_enabled(usable, field).labelled_by(label.id).changed();
+                // Long saved arguments must scroll instead of pushing the settings page out of view.
+                edited |= egui::ScrollArea::vertical()
+                    .id_salt(("agent_args_scroll", key, generation))
+                    .max_height(ui.spacing().interact_size.y * 4.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| ui.add_enabled(usable, field).labelled_by(label.id))
+                    .inner
+                    .changed();
             });
         });
     });

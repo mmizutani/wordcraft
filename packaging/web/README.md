@@ -108,7 +108,7 @@ repository's settings, set **Pages › Build and deployment › Source** to **Gi
 ```html
 <iframe
   src="https://example.com/wordcraft/"
-  title="WordCraft image editor"
+  title="WordCraft word processor"
   style="width: 100%; height: 720px; border: 0;"
   allow="fullscreen; clipboard-read; clipboard-write"
   allowfullscreen>
