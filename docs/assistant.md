@@ -139,6 +139,23 @@ when anyone else changed the document since it was last read, or when a script c
 the window: the list quotes it as your words, so it says nothing when it can't tell whose they
 are.
 
+### Dictate a question or editing request
+
+In the desktop Assistant pane, choose **Start dictation** and speak for up to 60 seconds.
+Choose **Finish** to send the recording to OpenAI for transcription, or **Cancel dictation**
+to discard it locally. At the time limit WordCraft stops the microphone and waits for your choice.
+Audio stays in memory and the transcription request includes only the recording.
+After upload, **Discard transcript** keeps the result out of your draft.
+
+WordCraft appends the transcript to this document's prompt. Correct names, amounts or clause
+numbers, then choose **Send** (or **Write** in draft mode). The selected assistant handles the
+message with the same document, attached knowledge, role and editing tools as a typed request.
+
+Start WordCraft with `WORDCRAFT_OPENAI_API_KEY` in its environment (`OPENAI_API_KEY` also works).
+The key needs permission for audio transcription. The OpenAI Platform project pays for
+transcription separately from the assistant's ChatGPT sign-in. Allow microphone access in
+your operating system. Linux uses the default ALSA input through `arecord` from `alsa-utils`.
+
 ## Memory
 
 What you keep reaches every later conversation with every backend. Details › Memory in the

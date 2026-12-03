@@ -10,3 +10,4 @@ plan/
 !/.claude/pstack-models.md
 /target-*/
 /craft-fonts/
+/.env

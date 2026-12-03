@@ -19,6 +19,9 @@ pub(crate) struct Parked {
     autosave_path: Option<std::path::PathBuf>,
     /// Comment and reply text typed in this document and not yet written to it.
     comment_drafts: panes::CommentDrafts,
+    /// Assistant drafts, including reviewed dictation, belong to the document they were made in.
+    assistant_prompt: String,
+    assistant_draft: bool,
 }
 
 impl WordApp {
@@ -53,6 +56,7 @@ impl WordApp {
         if self.windows.native() && self.follow_in_windows(id) {
             return;
         }
+        crate::assist::voice::cancel(self);
         self.cancel_cloud_navigation();
         let left = std::mem::replace(&mut self.shown_document, id);
         let seen = self.carry_document_state(left, id);
@@ -101,7 +105,12 @@ impl WordApp {
         if from == to {
             return false;
         }
-        let leaving = Parked { autosave_path: self.autosave_path.take(), comment_drafts: std::mem::take(&mut self.comment_drafts) };
+        let leaving = Parked {
+            autosave_path: self.autosave_path.take(),
+            comment_drafts: std::mem::take(&mut self.comment_drafts),
+            assistant_prompt: std::mem::take(&mut self.assist.prompt),
+            assistant_draft: std::mem::take(&mut self.assist.draft),
+        };
         if self.session.is_open(from) {
             self.parked.insert(from, leaving);
         }
@@ -110,6 +119,8 @@ impl WordApp {
         let back = back.unwrap_or_default();
         self.autosave_path = back.autosave_path;
         self.comment_drafts = back.comment_drafts;
+        self.assist.prompt = back.assistant_prompt;
+        self.assist.draft = back.assistant_draft;
         let session = &self.session;
         self.parked.retain(|d, _| session.is_open(*d));
         seen
