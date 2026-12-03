@@ -16,6 +16,8 @@
 //! ([`super::assistant_details`]): the conversation's steps and what runs it, read from the same
 //! transcript.
 
+use craft::ui::contract::{Bind, Entry as ChoiceEntry, Props as _, Show as _};
+use craft::ui::pickers::Select;
 use egui::{Color32, RichText, Stroke, Ui, vec2};
 use serde_json::json;
 use wordcraft_assist::{Answer, Entry, PermissionRequest, PlanStatus, Readiness, StopReason, ToolCall, ToolStatus};
@@ -108,21 +110,26 @@ fn picker(app: &mut WordApp, ui: &mut Ui, t: &Tokens) {
     }
     ui.horizontal(|ui| {
         let label = ui.label(tl!("Assistant:"));
-        let shown = current.as_ref().map(|o| o.label.clone()).unwrap_or_default();
-        let combo =
-            craft_ui::ComboBox::from_id_salt("assistant_backend").selected_text(shown).width(ui.available_width().max(80.0)).show_ui(ui, |ui| {
-                for o in &offers {
-                    let ready = o.readiness == Readiness::Ready;
-                    let text = if ready {
-                        o.label.clone()
-                    } else {
-                        fmt(tl!("{assistant} ({state})"), &[("assistant", &o.label), ("state", tl!(readiness_word(&o.readiness)))])
-                    };
-                    if ui.selectable_label(current.as_ref().is_some_and(|c| c.id == o.id), text).clicked() {
-                        let _ = app.run("assist.backend", json!({"id": o.id}));
-                    }
-                }
-            });
+        let index = offers.iter().position(|o| current.as_ref().is_some_and(|c| c.id == o.id)).unwrap_or(usize::MAX);
+        let choices: Vec<_> = offers
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                let text = if o.readiness == Readiness::Ready {
+                    o.label.clone()
+                } else {
+                    fmt(tl!("{assistant} ({state})"), &[("assistant", &o.label), ("state", tl!(readiness_word(&o.readiness)))])
+                };
+                ChoiceEntry::new(i, text).closed_label(o.label.clone())
+            })
+            .collect();
+        let combo = Select::new(tl!("Assistant"), Bind::given(index), &choices).id_salt("assistant_backend").show(ui);
+        if !craft::ui::runtime::measure::active(ui.ctx())
+            && !ui.is_sizing_pass()
+            && let Some(offer) = combo.value().and_then(|i| offers.get(*i))
+        {
+            let _ = app.run("assist.backend", json!({"id": offer.id}));
+        }
         combo.response.labelled_by(label.id);
     });
     if let Some(o) = &current {
@@ -173,13 +180,15 @@ fn who(app: &mut WordApp, ui: &mut Ui, t: &Tokens) {
     }
     ui.horizontal(|ui| {
         let label = ui.label(tl!("Role:"));
-        let combo = craft_ui::ComboBox::from_id_salt("assistant_role").selected_text(tl!(role_label(role))).width(140.0).show_ui(ui, |ui| {
-            for r in AssistantPrefs::ROLES {
-                if ui.selectable_label(r == role, tl!(role_label(r))).clicked() {
-                    app.assist.role = Some(r);
-                }
-            }
-        });
+        let index = AssistantPrefs::ROLES.iter().position(|r| *r == role).unwrap_or_default();
+        let choices: Vec<_> = AssistantPrefs::ROLES.iter().enumerate().map(|(i, r)| ChoiceEntry::new(i, tl!(role_label(*r)))).collect();
+        let combo = Select::new(tl!("Role"), Bind::given(index), &choices).id_salt("assistant_role").show(ui);
+        if !craft::ui::runtime::measure::active(ui.ctx())
+            && !ui.is_sizing_pass()
+            && let Some(role) = combo.value().and_then(|i| AssistantPrefs::ROLES.get(*i))
+        {
+            app.assist.role = Some(*role);
+        }
         combo.response.labelled_by(label.id);
     });
     let color = if role == Role::Editor { t.orange } else { t.text_dim };
@@ -505,7 +514,7 @@ fn actions(app: &mut WordApp, ui: &mut Ui) {
 
 /// A small button for writing action `id`, greyed out with the reason in its tooltip.
 fn action_button(ui: &mut Ui, app: &WordApp, label: &str, id: &str) -> egui::Response {
-    let r = ui.add_enabled(crate::widgets::enabled(app, id), egui::Button::new(RichText::new(tl!(label)).small()));
+    let r = ui.add_enabled(crate::app::command_board::command_enabled(app, id), egui::Button::new(RichText::new(tl!(label)).small()));
     match app.session.why_disabled(id) {
         Some(why) => r.on_disabled_hover_text(tl!(why)),
         None => r,
@@ -554,16 +563,16 @@ fn prompt(app: &mut WordApp, ui: &mut Ui, t: &Tokens) {
             .return_key(Some(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))),
     );
     app.assist.prompt = text;
-    if app.assist.focus_prompt > 0 {
+    if app.assist.focus_prompt > 0 && !craft::ui::runtime::measure::active(ui.ctx()) {
         app.assist.focus_prompt -= 1;
         r.request_focus();
         // The page doesn't take the keyboard back (a click on the ribbon hands it there).
-        app.canvas.want_focus = false;
+        app.canvas.focus_pending = false;
     }
     let enter = r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.is_none());
     let id = if drafting { "assist.draft" } else { "assist.ask" };
     let reading = crate::assist::sources_being_read(app);
-    let can_send = !busy && !reading && !app.assist.prompt.trim().is_empty() && crate::widgets::enabled(app, id);
+    let can_send = !busy && !reading && !app.assist.prompt.trim().is_empty() && crate::app::command_board::command_enabled(app, id);
     let menus = crate::assist::models::menus(app);
     ui.horizontal_wrapped(|ui| {
         let send_button = ui.add_enabled(can_send, egui::Button::new(if drafting { tl!("Write") } else { tl!("Send") }));
@@ -594,9 +603,6 @@ fn prompt(app: &mut WordApp, ui: &mut Ui, t: &Tokens) {
     }
 }
 
-/// The widest the Model and Effort menus' buttons get.
-const MENU_WIDTH: f32 = 130.0;
-
 /// The Model and Effort menus. Each takes one click and applies from the next turn; during a turn
 /// they are greyed out, saying why.
 fn model_menus(app: &mut WordApp, ui: &mut Ui, t: &Tokens, menus: &Menus, busy: bool) {
@@ -609,26 +615,31 @@ fn model_menus(app: &mut WordApp, ui: &mut Ui, t: &Tokens, menus: &Menus, busy: 
     if menus.has_models() {
         let label = ui.label(RichText::new(tl!("Model:")).small().color(t.text_dim));
         let shown = menus.running_model.clone().unwrap_or_else(|| tl!("Default").to_string());
-        let combo = craft_ui::ComboBox::from_id_salt("assistant_model").selected_text(shown).width(MENU_WIDTH).truncate().show_ui(ui, |ui| {
-            let default = match &menus.default_model {
-                Some(model) => fmt(tl!("Default ({model})"), &[("model", model)]),
-                None => tl!("Default").to_string(),
-            };
-            if ui.selectable_label(menus.chosen_model.is_none(), default).clicked() {
-                let _ = app.run("assist.model", json!({"id": null}));
+        let default = match &menus.default_model {
+            Some(model) => fmt(tl!("Default ({model})"), &[("model", model)]),
+            None => tl!("Default").to_string(),
+        };
+        let mut choices = vec![ChoiceEntry::new(None::<String>, default).closed_label(shown.clone())];
+        choices.extend(menus.models.iter().map(|row| {
+            let mut entry = ChoiceEntry::new(Some(row.id.clone()), row.name.as_deref().unwrap_or(&row.id).to_owned()).closed_label(shown.clone());
+            if let Some(about) = &row.description {
+                entry = entry.description(about.clone());
             }
-            for row in &menus.models {
-                let name = row.name.as_deref().unwrap_or(&row.id);
-                let mut item = ui.selectable_label(menus.chosen_model.as_deref() == Some(row.id.as_str()), name);
-                if let Some(about) = &row.description {
-                    item = item.on_hover_text(about);
-                }
-                if item.clicked() {
-                    let _ = app.run("assist.model", json!({"id": row.id}));
-                }
-            }
-        });
+            entry
+        }));
+        let combo = Select::new(tl!("Model"), Bind::given(menus.chosen_model.clone()), &choices)
+            .id_salt("assistant_model")
+            .unlisted_label(shown.clone())
+            .show(ui);
+        if !craft::ui::runtime::measure::active(ui.ctx())
+            && !ui.is_sizing_pass()
+            && let Some(id) = combo.value()
+        {
+            let _ = app.run("assist.model", json!({"id": id}));
+        }
         let button = combo.response.labelled_by(label.id).on_disabled_hover_text(tl!(WAIT));
+        // Read the effective model aloud even when the selected option is Default.
+        ui.ctx().accesskit_node_builder(button.id, |node| node.set_value(shown));
         if let Some(why) = &menus.unknown_because {
             button.on_hover_text(tl!(why));
         }
@@ -637,21 +648,26 @@ fn model_menus(app: &mut WordApp, ui: &mut Ui, t: &Tokens, menus: &Menus, busy: 
         let label = ui.label(RichText::new(tl!("Effort:")).small().color(t.text_dim));
         let shown = menus.efforts.iter().find(|e| menus.effort.as_deref() == Some(e.id.as_str()));
         let shown = shown.map_or_else(|| tl!("Default").to_string(), |row| effort_name(row).to_string());
-        let combo = craft_ui::ComboBox::from_id_salt("assistant_effort").selected_text(shown).width(MENU_WIDTH).truncate().show_ui(ui, |ui| {
-            // With no level to tag as the default, a row of its own goes back to it.
-            if !menus.efforts.iter().any(|e| e.is_default) && ui.selectable_label(menus.effort.is_none(), tl!("Default")).clicked() {
-                let _ = app.run("assist.effort", json!({"level": null}));
-            }
-            for row in &menus.efforts {
-                let text =
-                    if row.is_default { fmt(tl!("{effort} (default)"), &[("effort", effort_name(row))]) } else { effort_name(row).to_string() };
-                if ui.selectable_label(menus.effort.as_deref() == Some(row.id.as_str()), text).clicked() {
-                    let level = if row.is_default { json!(null) } else { json!(row.id) };
-                    let _ = app.run("assist.effort", json!({"level": level}));
-                }
-            }
-        });
-        combo.response.labelled_by(label.id).on_disabled_hover_text(tl!(WAIT));
+        let mut choices = Vec::new();
+        if !menus.efforts.iter().any(|e| e.is_default) {
+            choices.push(ChoiceEntry::new(None::<String>, tl!("Default")).closed_label(shown.clone()));
+        }
+        choices.extend(menus.efforts.iter().map(|row| {
+            let text = if row.is_default { fmt(tl!("{effort} (default)"), &[("effort", effort_name(row))]) } else { effort_name(row).to_string() };
+            let value = if row.is_default { None } else { Some(row.id.clone()) };
+            ChoiceEntry::new(value, text).closed_label(shown.clone())
+        }));
+        let selected = menus.efforts.iter().find(|row| menus.effort.as_deref() == Some(row.id.as_str()));
+        let selected = selected.filter(|row| !row.is_default).map(|row| row.id.clone());
+        let combo = Select::new(tl!("Effort"), Bind::given(selected), &choices).id_salt("assistant_effort").show(ui);
+        if !craft::ui::runtime::measure::active(ui.ctx())
+            && !ui.is_sizing_pass()
+            && let Some(level) = combo.value()
+        {
+            let _ = app.run("assist.effort", json!({"level": level}));
+        }
+        let button = combo.response.labelled_by(label.id).on_disabled_hover_text(tl!(WAIT));
+        ui.ctx().accesskit_node_builder(button.id, |node| node.set_value(shown));
     }
 }
 

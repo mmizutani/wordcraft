@@ -9,7 +9,9 @@ description = "WordCraft document model: stories, paragraphs, runs, tables, sect
 workspace = true
 
 [dependencies]
+craft-codepage = { workspace = true }
 wordcraft-geom = { workspace = true }
+craft-zip = { workspace = true }
 base64 = { workspace = true }
 # Where block ids start (`block_id.rs`): random, so copies of a document make different ids.
 getrandom = { workspace = true }

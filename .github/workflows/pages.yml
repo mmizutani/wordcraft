@@ -68,16 +68,23 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: pages-web
-      - uses: storytold/craft-common-actions/actions/install-trunk@main
+      - uses: storytold/craft-common-actions/actions/install-trunk@27a978f0ac7672681700ceacc9c8e9930d367e4d # v1.0.0
       # Same craft-fonts pin as release.yml (craft-fonts-ref), so the site embeds the same fonts.
-      - uses: storytold/craft-common-actions/actions/checkout-craft-fonts@main
+      - uses: storytold/craft-common-actions/actions/checkout-craft-fonts@27a978f0ac7672681700ceacc9c8e9930d367e4d # v1.0.0
         with:
           ref: b076417b5880bd4154bd22f00695b1d28c6bea83
-      - uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
+      - uses: storytold/craft-common-actions/actions/checkout-craft-i18n@573da13549209f315204e959a17167ace519b7a7 # unreleased main snapshot
       - name: Build and zip
         env:
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
           CRAFT_FONTS_REQUIRED: "1"
+          # Pages rejects any file over 100 MB. The release profile (level 3, thin LTO) has made a
+          # 124 MB .wasm since the upstream sync of 2026-12-03: the shared UI framework's generic
+          # code is instantiated once per widget type. Level `s` with fat LTO gives 69 MB and keeps
+          # opening, layout, export and typing within about 12% of the release profile. `z` would
+          # give 60 MB but makes typing about 75% slower and the others 25-35% slower.
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+          CARGO_PROFILE_RELEASE_LTO: fat
         run: packaging/web/package.sh
       - name: Unpack the zip into the Pages site
         run: |
@@ -86,11 +93,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/unpacked"
           unzip -q "$zip" -d "$RUNNER_TEMP/unpacked"
           mv "$RUNNER_TEMP/unpacked"/wordcraft-web-*/ "$RUNNER_TEMP/site"
+          python3 packaging/web/export-html.py --from-dist "$RUNNER_TEMP/site" \
+            -o "$RUNNER_TEMP/site/single-html/index.html"
           # Actions deploys run no Jekyll. upload-pages-artifact leaves out dotfiles, so
           # .htaccess (Apache only) isn't published; _headers is, and Pages ignores it.
           ls -la "$RUNNER_TEMP/site"
           du -sh "$RUNNER_TEMP/site"
-          # Pages rejects files over 100 MB. The .wasm with craft-fonts is about 60 MB.
+          # Pages rejects files over 100 MB. The .wasm is about 69 MB with the size profile the
+          # build step sets.
           big=$(find "$RUNNER_TEMP/site" -type f -size +95M)
           if [ -n "$big" ]; then
             echo "::error::over GitHub Pages' 100 MB file limit (or close to it): $big"

@@ -1,6 +1,6 @@
 use egui_kittest::{
     Harness,
-    kittest::{NodeT, Queryable},
+    kittest::{By, NodeT, Queryable},
 };
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc, sync::mpsc};
@@ -69,13 +69,17 @@ fn local_app(session: Session) -> (WordApp, Rc<RefCell<Vec<String>>>) {
 }
 
 fn app_harness(app: WordApp) -> Harness<'static, WordApp> {
-    Harness::builder().with_size(egui::vec2(1500.0, 900.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            app.logic(ui.ctx());
-            app.ui(ui);
-        },
-        app,
-    )
+    crate::test_harness::builder().with_size(egui::vec2(1500.0, 900.0)).build_eframe(move |_| app)
+}
+
+/// A click the control channel makes on the control labelled `label`, and the passes that carry it:
+/// the window then sees input that is not the person's.
+fn control_click(harness: &mut Harness<'static, WordApp>, label: &str) {
+    let pos = harness.get_by_label(label).rect().center();
+    let (request, _reply) = crate::control::ControlRequest::new("ui.click", json!({"x": pos.x, "y": pos.y}));
+    let ctx = harness.ctx.clone();
+    assert!(matches!(crate::control::handle(harness.state_mut(), &ctx, &request), craft::automation::control::Reply::AfterInput));
+    harness.run_steps(20);
 }
 
 fn open_pane(mut app: WordApp) -> Harness<'static, WordApp> {
@@ -126,16 +130,7 @@ fn local_account_buttons_require_a_person() {
     let mut app = WordApp::new(selected(), Services { local_assistant: Some(service), ..Services::default() });
     app.assist_as_web();
     app.run("assist.pane", json!({"value": true})).unwrap();
-    let synthetic = Rc::new(Cell::new(false));
-    let frame_origin = Rc::clone(&synthetic);
-    let mut harness = Harness::builder().with_size(egui::vec2(1500.0, 900.0)).build_ui_state(
-        move |ui, app: &mut WordApp| {
-            app.synthetic_pending = frame_origin.get();
-            app.logic(ui.ctx());
-            app.ui(ui);
-        },
-        app,
-    );
+    let mut harness = crate::test_harness::builder().with_size(egui::vec2(1500.0, 900.0)).build_eframe(move |_| app);
     harness.run_steps(4);
 
     for (label, command, request, expected) in [
@@ -149,12 +144,9 @@ fn local_account_buttons_require_a_person() {
             harness.run_steps(3);
         }
         assert!(harness.state_mut().execute(command, json!({})).is_err());
-        synthetic.set(true);
-        harness.get_by_label(label).click();
-        harness.run_steps(3);
+        control_click(&mut harness, label);
         assert!(sent.borrow().is_empty(), "{label} sent a request for synthetic input");
 
-        synthetic.set(false);
         harness.get_by_label(label).click();
         harness.run_steps(3);
         assert!(harness.get_by_label(label).accesskit_node().is_disabled(), "{label}");
@@ -169,7 +161,7 @@ fn local_account_buttons_require_a_person() {
 
     let mut app_without_service = WordApp::new(selected(), Services::default());
     for command in ["ui.localAssistantConnect", "ui.localAssistantDisconnect"] {
-        assert!(!crate::widgets::enabled(&app_without_service, command));
+        assert!(!crate::app::command_board::command_enabled(&app_without_service, command));
         assert!(app_without_service.run(command, json!({})).is_err());
     }
 }
@@ -180,36 +172,35 @@ fn local_rewrite_command_requires_a_person_and_an_eligible_selection() {
     let (app, sent) = local_app(selected());
     let mut harness = open_pane(app);
     assert!(harness.state_mut().execute(id, json!({})).is_err());
-    harness.state_mut().synthetic_pending = true;
-    assert!(harness.state_mut().run(id, json!({})).is_err());
-    harness.state_mut().synthetic_pending = false;
+    control_click(&mut harness, "Rewrite selected text");
+    assert!(sent.borrow().is_empty(), "a synthetic click sent the selection");
     harness.state_mut().run("ui.backstage", json!({"value": true})).unwrap();
-    assert!(!crate::widgets::enabled(harness.state(), id));
+    assert!(!crate::app::command_board::command_enabled(harness.state(), id));
     assert!(harness.state_mut().run(id, json!({})).is_err());
     harness.state_mut().run("ui.backstage", json!({"value": false})).unwrap();
     harness.state_mut().run("ui.dialog", json!({"name": "paragraph"})).unwrap();
     assert!(harness.state().modal_open());
-    assert!(!crate::widgets::enabled(harness.state(), id));
+    assert!(!crate::app::command_board::command_enabled(harness.state(), id));
     assert!(harness.state_mut().run(id, json!({})).is_err());
     harness.state_mut().run("ui.closeDialog", json!({})).unwrap();
     assert!(sent.borrow().is_empty());
 
     harness.state_mut().run("select.text", json!({"text": "three"})).unwrap();
-    assert!(crate::widgets::enabled(harness.state(), id));
+    assert!(crate::app::command_board::command_enabled(harness.state(), id));
     harness.state_mut().run(id, json!({})).unwrap();
     assert_eq!(*sent.borrow(), ["three"]);
-    assert!(!crate::widgets::enabled(harness.state(), id));
+    assert!(!crate::app::command_board::command_enabled(harness.state(), id));
     assert!(harness.state_mut().run(id, json!({})).is_err());
     assert_eq!(*sent.borrow(), ["three"]);
 
     let (app, sent) = local_app(Session::new(Document::from_text("No selection.")));
     let mut harness = open_pane(app);
-    assert!(!crate::widgets::enabled(harness.state(), id));
+    assert!(!crate::app::command_board::command_enabled(harness.state(), id));
     assert!(harness.state_mut().run(id, json!({})).is_err());
     assert!(sent.borrow().is_empty());
 
     let mut desktop = WordApp::new(selected(), Services::default());
-    assert!(!crate::widgets::enabled(&desktop, id));
+    assert!(!crate::app::command_board::command_enabled(&desktop, id));
     assert!(desktop.run(id, json!({})).is_err());
 }
 
@@ -253,7 +244,7 @@ fn local_pane_selects_only_the_current_paragraph_and_waits_for_rewrite() {
 fn local_assistant_menu_opens_the_pane_without_sending_text() {
     let (app, sent) = local_app(selected());
     let selected = app.session.sel.clone();
-    let mut harness = Harness::builder().with_size(egui::vec2(400.0, 400.0)).build_ui_state(crate::assist::action_items, app);
+    let mut harness = crate::test_harness::builder().with_size(egui::vec2(400.0, 400.0)).build_ui_state(crate::assist::action_items, app);
     harness.run_steps(2);
     assert!(harness.query_by_label_contains("Draft…").is_none());
     harness.get_by_label_contains("Open Assistant for Rewrite…").click();
@@ -265,13 +256,19 @@ fn local_assistant_menu_opens_the_pane_without_sending_text() {
 
 #[test]
 fn local_rewrite_command_search_opens_the_pane_without_sending_text() {
-    let (mut app, sent) = local_app(selected());
+    let (app, sent) = local_app(selected());
     let selection = app.session.sel.clone();
-    app.dialog = Some(crate::dialogs::Dialog::Commands { query: "rewrite".into(), swallow: false });
     let mut harness = app_harness(app);
-    harness.run_steps(4);
-    harness.get_by_label_contains("Open Assistant for Rewrite…").click();
-    harness.run_steps(4);
+    harness.run_steps(3);
+    assert!(crate::dialogs::open(harness.state_mut(), "commands", &json!({})).is_none(), "the title bar's search takes it");
+    harness.run_steps(3);
+    harness.event(egui::Event::Text("open assistant".into()));
+    harness.run_steps(3);
+    harness
+        .query(By::new().role(egui::accesskit::Role::ListBoxOption).label_contains("Open Assistant for Rewrite…"))
+        .expect("the local Rewrite entry is a search result")
+        .click();
+    harness.run_steps(8);
 
     assert!(harness.state().session.view.assistant_pane);
     assert_eq!(harness.state().session.sel, selection);

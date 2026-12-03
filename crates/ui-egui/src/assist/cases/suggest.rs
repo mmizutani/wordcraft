@@ -506,7 +506,8 @@ mod tests {
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
     fn a_control_channel_click_on_use_it_binds_nothing_and_the_persons_click_binds() {
-        use egui_kittest::kittest::Queryable;
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{By, Queryable};
         let folder = Folder::new();
         let c = cases(&folder);
         let first = clauses(30);
@@ -515,7 +516,7 @@ mod tests {
         b.session.view.assistant_pane = true;
         assert_eq!(suggestion(&mut b).map(|s| s.percent), Some(100));
         let mut h = harness(b);
-        assert!(h.query_by_label_contains("100%").is_some(), "the card shows the percentage");
+        assert!(h.query(By::new().role(Role::Label).label_contains("100% of this document's paragraphs")).is_some(), "the card shows the percentage");
         control_click(&mut h, "Use it");
         assert_eq!(bound_for(h.state()), None, "the control channel's Use it binds nothing");
         assert!(h.query_by_label("Use it").is_some(), "the card is still there");

@@ -33,8 +33,9 @@ use wordcraft_doc::{Block, BlockId, Document, StoryRef};
 use wordcraft_engine::Session;
 use wordcraft_engine::room::Lobby;
 
-use crate::control::{self, ControlRequest, Outcome};
+use crate::control::{self, ControlRequest};
 use crate::{Services, WordApp};
+use craft::automation::control::Reply;
 
 /// Copies of the sample document's body: about 190 pages.
 const COPIES: usize = 150;
@@ -104,9 +105,9 @@ fn long_document(copies: usize) -> Document {
 fn owner(a: &mut WordApp, method: &str, params: Value) -> Value {
     let (req, _reply) = ControlRequest::new(method, params);
     match control::handle(a, &egui::Context::default(), &req) {
-        Outcome::Done(v) if v["ok"] == true => v["result"].clone(),
-        Outcome::Done(v) => panic!("{method}: {v}"),
-        Outcome::Screenshot { .. } => panic!("{method} took a screenshot"),
+        Reply::Done(v) if v["ok"] == true => v["result"].clone(),
+        Reply::Done(v) => panic!("{method}: {v}"),
+        _ => panic!("{method} returned an asynchronous reply"),
     }
 }
 
@@ -290,14 +291,7 @@ type Window = egui_kittest::Harness<'static, WordApp>;
 fn window(lobby: &Lobby) -> Window {
     let mut app = WordApp::new(Session::new(long_document(COPIES)), Services::default()).with_lobby(lobby.clone());
     app.session.author = "Minoru".into();
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        app,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(move |_| app);
     h.run_steps(3);
     let pages = h.state_mut().session.layout().pages.len();
     eprintln!("gate: {pages} pages");
@@ -494,7 +488,7 @@ fn a_person_and_three_agents_edit_a_long_document_at_once_with_no_stalls() {
     // The person's caret at the end of the opening paragraph, the page holding the keyboard.
     owner(h.state_mut(), "select.text", json!({"text": OPENING_END}));
     owner(h.state_mut(), "caret.right", json!({}));
-    h.state_mut().canvas.focused = true;
+    h.state_mut().canvas.focus_pending = true;
     h.run_steps(2);
     let opening = {
         let s = &h.state().session;

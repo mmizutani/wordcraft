@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use egui::accesskit::Role;
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use serde_json::json;
 use wordcraft_assist::acp::presets::{AgentPrefs, AgentSettings, SETTINGS_FILE};
@@ -23,14 +24,7 @@ fn harness(dir: Option<&Path>) -> egui_kittest::Harness<'static, WordApp> {
     let services = Services { settings_dir: dir.map(Path::to_path_buf), ..Services::default() };
     let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), services);
     a.run("file.options", json!({"pane": "assistant"})).unwrap();
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1400.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1400.0)).build_eframe(move |_| a);
     h.run_steps(4);
     h
 }
@@ -47,7 +41,7 @@ fn button<'h>(h: &'h egui_kittest::Harness<'static, WordApp>, label: &'h str) ->
 
 /// Open the agent row that names `agent`.
 fn open(h: &mut egui_kittest::Harness<'static, WordApp>, agent: &str) {
-    h.get_by_label_contains(agent).click();
+    h.get(By::new().role(Role::DisclosureTriangle).label_contains(agent)).click();
     h.run_steps(3);
 }
 
@@ -275,14 +269,8 @@ fn faked(h: &mut egui_kittest::Harness<'static, WordApp>, method: &str, params: 
 fn faked_for(h: &mut egui_kittest::Harness<'static, WordApp>, method: &str, params: serde_json::Value, steps: usize) {
     let (req, _rx) = crate::control::ControlRequest::new(method, params);
     let ctx = h.ctx.clone();
-    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), crate::control::Outcome::Done(_)), "{method} is queued");
-    for _ in 0..steps {
-        let ctx = h.ctx.clone();
-        let mut raw = std::mem::take(h.input_mut());
-        h.state_mut().raw_input_hook(&ctx, &mut raw);
-        *h.input_mut() = raw;
-        h.step();
-    }
+    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), craft::automation::control::Reply::AfterInput), "{method} is queued");
+    h.run_steps(steps);
 }
 
 /// The value of the custom agent's first variable, as the page holds it.

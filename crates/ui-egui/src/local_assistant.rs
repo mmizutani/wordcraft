@@ -205,14 +205,14 @@ pub(crate) fn show(app: &mut WordApp, ui: &mut Ui) {
     if app.services.local_assistant.is_none() {
         return;
     }
-    let rewrite_enabled = crate::widgets::enabled(app, REWRITE_COMMAND);
+    let rewrite_enabled = crate::app::command_board::command_enabled(app, REWRITE_COMMAND);
     let state = &app.assist.local;
     let waiting = state.pending.is_some();
     let mut paragraph_to_select = None;
     match state.account {
         Some(Account::Connected) => {
             ui.label(tl!("Connected to ChatGPT."));
-            if ui.add_enabled(crate::widgets::enabled(app, DISCONNECT_COMMAND), egui::Button::new(tl!("Disconnect"))).clicked() {
+            if ui.add_enabled(crate::app::command_board::command_enabled(app, DISCONNECT_COMMAND), egui::Button::new(tl!("Disconnect"))).clicked() {
                 let _ = app.run(DISCONNECT_COMMAND, json!({}));
             }
             ui.label(tl!("Rewrite sends the selected text to ChatGPT using your plan."));
@@ -238,12 +238,16 @@ pub(crate) fn show(app: &mut WordApp, ui: &mut Ui) {
             if let Some(url) = &state.authorization_url {
                 ui.add(egui::Hyperlink::from_label_and_url(tl!("Open ChatGPT sign-in"), url).open_in_new_tab(true));
             }
-            if ui.add_enabled(crate::widgets::enabled(app, DISCONNECT_COMMAND), egui::Button::new(tl!("Cancel sign-in"))).clicked() {
+            if ui.add_enabled(crate::app::command_board::command_enabled(app, DISCONNECT_COMMAND), egui::Button::new(tl!("Cancel sign-in"))).clicked()
+            {
                 let _ = app.run(DISCONNECT_COMMAND, json!({}));
             }
         }
         Some(Account::Disconnected) => {
-            if ui.add_enabled(crate::widgets::enabled(app, CONNECT_COMMAND), egui::Button::new(tl!("Continue with ChatGPT"))).clicked() {
+            if ui
+                .add_enabled(crate::app::command_board::command_enabled(app, CONNECT_COMMAND), egui::Button::new(tl!("Continue with ChatGPT")))
+                .clicked()
+            {
                 let _ = app.run(CONNECT_COMMAND, json!({}));
             }
         }
