@@ -91,6 +91,7 @@ impl WordApp {
     }
 
     pub(super) fn finish_room_publish(&mut self, document: u64, result: Result<u64, String>) {
+        let active = self.session.document_id() == document;
         let held = self.cloud.held.take_if(|held| held.document == document);
         match result {
             Ok(revision) => {
@@ -98,8 +99,8 @@ impl WordApp {
                     entry.revision = entry.revision.max(revision);
                 }
                 self.cloud.library.refresh_needed = true;
-                if let Some(held) = held {
-                    if self.document_unsaved() || crate::panes::has_comment_drafts(self) {
+                if let Some(held) = held.filter(|_| active) {
+                    if self.document_unsaved_by_id(document) || self.document_has_comment_drafts(document) {
                         self.cloud_save_prompt(held.then, held.params, document, tl!("The document has changes made after the save began.").into());
                     } else {
                         if held.then == "ui.cloudApply"
@@ -116,8 +117,12 @@ impl WordApp {
                 }
             }
             Err(message) => {
-                self.status(message.clone());
-                if let Some(held) = held {
+                if active {
+                    self.status(message.clone());
+                } else if let Some(room) = self.cloud.rooms.get_mut(&document) {
+                    room.message = Some(message.clone());
+                }
+                if let Some(held) = held.filter(|_| active) {
                     self.cloud_save_prompt(held.then, held.params, document, message);
                 }
             }

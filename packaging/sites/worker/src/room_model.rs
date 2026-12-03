@@ -62,6 +62,29 @@ pub(crate) fn write_checkpoint(doc: &Document) -> Result<Vec<u8>, RoomModelError
     Ok(bytes)
 }
 
+/// The DOCX of `doc` for an owner's Save: published as the room's file at one confirmed revision,
+/// without replacing the checkpoint. The settings writer merges a changed setting into the XML it
+/// retains, so the reopened document's preservation bytes may differ even though its content is
+/// the one written. Saving does not need the stronger byte-for-byte replay that a checkpoint
+/// replacement does, only the content.
+pub(crate) fn publish(doc: &Document) -> Result<Vec<u8>, RoomModelError> {
+    let bytes = encode(doc)?;
+    let reopened = replay(&bytes, &[])?;
+    if reopened.block_ids() != doc.block_ids() || reopened.revisions != doc.revisions || !same_content(&reopened, doc) {
+        return Err(RoomModelError::Unsupported);
+    }
+    Ok(bytes)
+}
+
+/// The document's content, apart from source-format parts kept verbatim for round-trip.
+fn same_content(a: &Document, b: &Document) -> bool {
+    let mut a = a.clone();
+    let mut b = b.clone();
+    a.passthrough.clear();
+    b.passthrough.clear();
+    a == b
+}
+
 fn read_docx(bytes: &[u8]) -> Result<Document, RoomModelError> {
     check_size(bytes)?;
     let doc = wordcraft_docx::read_bounded(bytes, MAX_EXPANDED_BYTES).map_err(docx_error)?;
@@ -123,7 +146,7 @@ mod tests {
 
     use wordcraft_doc::{Block, ChangeSet, Document, Paragraph, Pos, StoryRef};
 
-    use super::{MAX_DOCX_BYTES, MAX_EXPANDED_BYTES, RoomModelError, checkpoint, propose, replay, write_checkpoint};
+    use super::{MAX_DOCX_BYTES, MAX_EXPANDED_BYTES, RoomModelError, checkpoint, propose, publish, replay, write_checkpoint};
 
     const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -247,6 +270,22 @@ mod tests {
         let accepted = propose(&mut head, &[], submitted).unwrap();
         assert_eq!(accepted, expected);
         assert_eq!(head.plain_text(StoryRef::Body), "First\nabcd");
+    }
+
+    #[test]
+    fn publication_allows_a_setting_merged_into_retained_xml() {
+        let imported = docx("<w:p><w:r><w:t>abcd</w:t></w:r></w:p>", RETAINED);
+        let bytes = checkpoint(&imported).unwrap();
+        let mut doc = replay(&bytes, &[]).unwrap();
+        doc.settings.track_changes = true;
+        // Replacing the checkpoint still needs the exact model back.
+        assert_eq!(write_checkpoint(&doc).err(), Some(RoomModelError::Unsupported));
+
+        let published = publish(&doc).unwrap();
+        let reopened = replay(&published, &[]).unwrap();
+        assert!(reopened.settings.track_changes);
+        assert_eq!(reopened.plain_text(StoryRef::Body), "abcd");
+        assert!(settings_xml(&published).contains(RETAINED));
     }
 
     #[test]

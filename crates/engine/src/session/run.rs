@@ -29,16 +29,20 @@ struct ElsewhereContext {
     blocks_before: Option<std::collections::BTreeMap<String, Fragment>>,
     default_language_before: Option<String>,
     pending_application_change_before: bool,
+    /// The tracked move the command would have dropped, put back when it fails.
+    move_before: Option<crate::cmd::moves::PendingMove>,
 }
 
 impl Session {
     fn leave_math_for_command(&mut self, id: &str) {
+        self.math_left = false;
         if self.math.is_some()
             && (id.starts_with("text.") || id.starts_with("caret.") || id.starts_with("select.") || id.starts_with("edit.paste"))
             && let Some(m) = self.math.take()
         {
             let off = m.at.off + wordcraft_doc::para::OBJ.len_utf8();
             self.sel = Selection::caret(Pos { off, ..m.at });
+            self.math_left = true;
         }
     }
 
@@ -48,7 +52,22 @@ impl Session {
     /// A command that changes nothing is not an edit: it adds no undo step, marks no
     /// unsaved changes, forces no relayout and leaves the redo stack alone (#23).
     fn unchanged(&self, doc: &Document, sel: &Selection, column: &Option<ColumnBlock>, pending: &Option<CharProps>) -> bool {
-        doc.same_content(&self.doc) && *sel == self.sel && *column == self.column && *pending == self.pending
+        doc.same_content(&self.doc)
+            && *sel == self.sel
+            && *column == self.column
+            && *pending == self.pending
+            && !self.md_source.as_ref().is_some_and(|src| src.is_pending())
+    }
+
+    /// A navigated style change is for the Accept or Reject that follows: a command that edits
+    /// or moves the selection forgets it.
+    fn forget_review_style(&mut self, id: &str, mutates: bool) {
+        if (mutates && !matches!(id, "review.accept" | "review.reject" | "review.acceptAndNext" | "review.rejectAndNext"))
+            || id.starts_with("caret.")
+            || id.starts_with("select.")
+        {
+            self.review_style = None;
+        }
     }
 
     /// Run a command by id with JSON params (the single entry point for the UI, CLI, MCP and
@@ -56,15 +75,35 @@ impl Session {
     /// it was; a panic inside a command becomes an error. Whatever the command changed in the
     /// document is one change for agents and other copies to follow (`document.changes`).
     pub fn run(&mut self, id: &str, params: &Value) -> Result<Value, CmdError> {
+        if self.md_source.is_some()
+            && let Some(mutates) = self.registry.get(id).map(|spec| spec.mutates)
+        {
+            crate::cmd::md_source::before_command(self, id, mutates)?;
+        }
+        // Formatting Backspace carried over is for typing where the character was deleted: a
+        // caret the front end moved itself (a click elsewhere) has left it behind (#6518).
+        self.drop_stale_carried();
+        let carried_before = self.pending_at.clone().map(|at| (self.pending.clone(), at));
+        // The formatting waiting at the caret is not part of the document snapshot a failed
+        // command is rolled back to: put it back here, so a refused edit (a Backspace into a
+        // locked content control) leaves it as it was.
+        let document_before = self.document_id;
+        let waiting_before = (self.pending.clone(), self.pending_at.clone());
         let result = self.run_command(id, params);
-        // A command run inside another on this document leaves the outer one to record the
-        // whole edit.
+        if result.is_ok() {
+            self.settle_carried(carried_before);
+        } else if self.document_id == document_before {
+            (self.pending, self.pending_at) = waiting_before;
+        }
+        // Nested commands leave the outer one to record the whole edit.
         if self.outside_commands() {
             self.record_changes();
         }
         result
     }
 
+    /// Dispatches `id` through the command registry with transactional rollback on failure,
+    /// tracking history, undo checkpoints, and IME outcomes.
     fn run_command(&mut self, id: &str, params: &Value) -> Result<Value, CmdError> {
         // The document the command starts in, and the first id a document it opens can have.
         let home = self.document_id;
@@ -87,6 +126,7 @@ impl Session {
         if let Some(why) = self.confined_refuses(id) {
             return Err(CmdError::Disabled(format!("{id}: {why}")));
         }
+        self.forget_review_style(id, spec.mutates);
         let join = join
             || (equation_join && matches!(id, "equation.type" | "equation.backspace"))
             || (id == "text.insert" && ime_text_join.as_ref().is_some_and(|sel| sel == &self.sel));
@@ -178,7 +218,7 @@ impl Session {
         // Whether this command pushed an undo step (a no-op command's step is dropped below,
         // leaving its undo group without one).
         let mut pushed = false;
-        if spec.mutates {
+        if spec.mutates && spec.id != "view.markdownSourceText" {
             let label = if typing { "Typing" } else { spec.label };
             // A joined command merges into its group's step; a group whose first command
             // changed nothing has none, so the next command in it starts one (#4001).
@@ -190,7 +230,9 @@ impl Session {
         } else if spec.id.starts_with("caret.") {
             self.typing_open = false;
         }
-        // Only the paste right after a tracked cut makes it a move.
+        // Only the paste right after a tracked cut makes it a move. A command that fails
+        // changed nothing, so the move it would have dropped is put back (below).
+        let move_before = self.pending_move.clone();
         if (spec.mutates || matches!(id, "edit.undo" | "edit.undoTo" | "edit.redo")) && !matches!(id, "edit.cut" | "edit.paste" | "edit.pasteSpecial")
         {
             self.pending_move = None;
@@ -230,7 +272,7 @@ impl Session {
         let recorded = self.hold_to_role(id, home, mutates, forced, before_doc.as_ref().map(|(d, ..)| d), &mut result);
         if self.document_id != home || (result.is_err() && self.order.iter().any(|d| *d >= mark)) {
             return self.finish_elsewhere(
-                ElsewhereContext { home, mark, before_doc, blocks_before, default_language_before, pending_application_change_before },
+                ElsewhereContext { home, mark, before_doc, blocks_before, default_language_before, pending_application_change_before, move_before },
                 result,
             );
         }
@@ -296,6 +338,9 @@ impl Session {
                         self.join_anchor = false;
                     }
                 }
+                // The command failed, so the tracked move it would have dropped is still there:
+                // the paste after it is a move, as it was before the command.
+                self.pending_move = move_before;
                 if let Some(dirty) = dirty_before {
                     self.dirty = dirty;
                 }
@@ -309,6 +354,19 @@ impl Session {
             }
         }
         result
+    }
+
+    /// After a command, formatting Backspace carried over stays only where typing would use it
+    /// (#6518). One the command left alone is dropped if the caret is elsewhere now (a paste,
+    /// Find, Go To); one it changed (Bold, a hyperlink's end) is for the caret it left.
+    fn settle_carried(&mut self, before: Option<(Option<CharProps>, Pos)>) {
+        if let Some((pending, at)) = before
+            && self.pending_at.as_ref() == Some(&at)
+            && self.pending != pending
+        {
+            self.pending_at = Some(self.sel.focus.clone());
+        }
+        self.drop_stale_carried();
     }
 
     fn finish_success(&mut self, context: SuccessContext<'_>) {
@@ -427,7 +485,22 @@ impl Session {
         crate::cmd::outline::after_command(self, sel_before, self.rev != rev_before);
         // Extra selected objects last until something else is edited or selected; formatting
         // them keeps them selected, as in Word.
-        if !matches!(id, "select.addObject" | "arrange.ungroup" | "shape.fill" | "shape.effects") && (spec.mutates || self.sel != *sel_before) {
+        let keeps_multi_select = matches!(id, "select.addObject" | "arrange.ungroup")
+            || (self.sel == *sel_before
+                && matches!(
+                    id,
+                    "shape.fill"
+                        | "shape.effects"
+                        | "shape.outline"
+                        | "shape.size"
+                        | "shape.rotation"
+                        | "picture.size"
+                        | "arrange.rotate"
+                        | "arrange.rotation"
+                        | "shape.alignText"
+                        | "shape.textDirection"
+                ));
+        if !keeps_multi_select && (spec.mutates || self.sel != *sel_before) {
             self.also_selected.clear();
         }
         // A canvas member stays picked while its canvas does and nothing else is selected.
@@ -449,7 +522,8 @@ impl Session {
     /// as it was (opening a document is no edit to undo there). Failed: the documents the command opened close again and the first document is
     /// active and as it was.
     fn finish_elsewhere(&mut self, context: ElsewhereContext, result: Result<Value, CmdError>) -> Result<Value, CmdError> {
-        let ElsewhereContext { home, mark, before_doc, blocks_before, default_language_before, pending_application_change_before } = context;
+        let ElsewhereContext { home, mark, before_doc, blocks_before, default_language_before, pending_application_change_before, move_before } =
+            context;
         // Another document is a state change the input method has to see, never an IME edit.
         self.ime_edit_outcome = ImeEditOutcome::default();
         match &result {
@@ -481,6 +555,9 @@ impl Session {
                         self.undo_evicted = ev;
                         self.column = c;
                     }
+                    // The command failed, so the tracked move it would have dropped is still
+                    // there: the paste after it is a move, as it was before the command.
+                    self.pending_move = move_before;
                 }
                 if let Some(b) = blocks_before {
                     self.building_blocks = b;

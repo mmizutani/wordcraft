@@ -289,30 +289,24 @@ mod tests {
     use wordcraft_engine::room::{Lobby, Replica, hosted};
 
     use super::{FLAG_MS, Mark, marks};
-    use crate::control::{self, ControlRequest, Outcome};
+    use crate::control::{self, ControlRequest};
     use crate::{Services, WordApp};
+    use craft::automation::control::Reply;
 
     fn harness(text: &str) -> (egui_kittest::Harness<'static, WordApp>, Lobby) {
         let lobby = Lobby::default();
         let mut a = WordApp::new(Session::new(Document::from_text(text)), Services::default()).with_lobby(lobby.clone());
         a.session.author = "Minoru".into();
-        let h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            a,
-        );
+        let h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(move |_| a);
         (h, lobby)
     }
 
     fn owner(a: &mut WordApp, method: &str, params: serde_json::Value) -> serde_json::Value {
         let (req, _reply) = ControlRequest::new(method, params);
         match control::handle(a, &egui::Context::default(), &req) {
-            Outcome::Done(v) if v["ok"] == true => v["result"].clone(),
-            Outcome::Done(v) => panic!("{method}: {v}"),
-            Outcome::Screenshot { .. } => panic!("{method} took a screenshot"),
+            Reply::Done(v) if v["ok"] == true => v["result"].clone(),
+            Reply::Done(v) => panic!("{method}: {v}"),
+            _ => panic!("{method} did not reply immediately"),
         }
     }
 
@@ -335,13 +329,19 @@ mod tests {
     fn drawn_in(a: &mut WordApp, visible: Rect, now: f64, pointer: Option<egui::Pos2>) -> Vec<Mark> {
         let layout = a.session.layout();
         let others = a.others_here();
+        let mut bands = vec![(0.0, 0.0); layout.pages.len()];
+        for page in &a.canvas.shown.pages {
+            if let Some(band) = bands.get_mut(page.page) {
+                *band = page.band;
+            }
+        }
         let pages = super::Pages {
             layout: &layout,
             doc: &a.session.doc,
             page_hint: a.session.page_hint,
-            rects: &a.canvas.page_rects,
-            bands: &a.canvas.page_bands,
-            scale: a.canvas.scale,
+            rects: a.canvas.laid_page_rects(),
+            bands: &bands,
+            scale: a.canvas.shown.pages.first().map_or(1.0, |page| page.scale as f32),
             visible,
             spans: &a.canvas.presence_spans,
         };
@@ -425,17 +425,17 @@ mod tests {
         let mut ada = agent(h.state_mut(), &lobby, "Ada");
         runs(&mut ada, "select.text", json!({"text": "Line 290 "}));
         h.run_steps(3);
-        let top = h.state().canvas.scroll_offset.y;
+        let top = h.state().canvas.view.offset.1;
         let a = h.state_mut();
         assert_eq!(a.run("ui.follow", json!({})).unwrap(), json!({"following": null}), "no value reads it");
         assert_eq!(a.run("ui.follow", json!({"participant": ada.id()})).unwrap(), json!({"following": ada.id()}));
         h.run_steps(20);
-        let followed = h.state().canvas.scroll_offset.y;
+        let followed = h.state().canvas.view.offset.1;
         assert!(followed > top + 1000.0, "the view went to Ada's caret: {top} → {followed}");
         // She moves on, and the view goes with her.
         runs(&mut ada, "select.text", json!({"text": "Line 120 "}));
         h.run_steps(20);
-        let moved = h.state().canvas.scroll_offset.y;
+        let moved = h.state().canvas.view.offset.1;
         assert!(moved < followed - 1000.0, "the view went back up with her: {followed} → {moved}");
         // The person types: following stops, and the view stays with their own work.
         h.input_mut().events.push(egui::Event::Text("x".into()));
@@ -511,7 +511,7 @@ mod tests {
         let now = crate::now_ms();
         let shown = drawn(h.state_mut(), now, None);
         let [m] = shown.as_slice() else { panic!("{shown:?}") };
-        let pr = h.state().canvas.page_rects[page];
+        let pr = h.state().canvas.laid_page_rects()[page];
         assert!(m.caret.is_some() && !m.rects.is_empty(), "Ada's header selection is drawn: {m:?}");
         assert!(m.rects.iter().all(|r| r.min.y >= pr.min.y && r.max.y < pr.min.y + pr.height() / 4.0), "in the header: {m:?}");
         owner(h.state_mut(), "view.hideWhiteSpace", json!({"value": true}));
@@ -520,9 +520,10 @@ mod tests {
         let shown = drawn(h.state_mut(), now, None);
         let [m] = shown.as_slice() else { panic!("{shown:?}") };
         assert_eq!((m.caret, m.rects.len()), (None, 0), "nothing of Ada's hidden header is drawn: {m:?}");
-        // Body text is still drawn where it shows.
+        // Bring the person's view to the body selection after hiding the page margins.
         runs(&mut ada, "insert.closeHeader", json!({}));
-        runs(&mut ada, "select.text", json!({"text": "Line 151 "}));
+        runs(&mut ada, "select.text", json!({"text": "Line 150 "}));
+        owner(h.state_mut(), "select.text", json!({"text": "Line 150 "}));
         h.run_steps(3);
         let shown = drawn(h.state_mut(), now, None);
         let [m] = shown.as_slice() else { panic!("{shown:?}") };
@@ -544,7 +545,7 @@ mod tests {
         assert!(h.state().session.view.read_mode);
         h.state_mut().run("ui.follow", json!({"participant": ada.id()})).unwrap();
         h.run_steps(3);
-        let column = h.state().canvas.canvas_rect.unwrap();
+        let column = h.state().canvas.view_rect().unwrap();
         assert!(column.min.x > 60.0, "the column is centred, with margins beside it: {column:?}");
         let margin = egui::pos2(column.min.x - 30.0, column.center().y);
         h.input_mut().events.push(egui::Event::PointerMoved(margin));
@@ -618,7 +619,7 @@ mod tests {
         owner(h.state_mut(), "caret.docEnd", json!({}));
         h.run_steps(4);
         let a = h.state_mut();
-        let last = a.canvas.page_rects.last().copied().unwrap();
+        let last = a.canvas.laid_page_rects().last().copied().unwrap();
         let marks = drawn_in(a, last, 0.0, None);
         let rects = |id| marks.iter().find(|m| m.who == id).map_or(0, |m| m.rects.iter().filter(|r| r.intersects(last)).count());
         assert!(rects(ada.id()) > 0, "Ada's selection is shaded on the last page");

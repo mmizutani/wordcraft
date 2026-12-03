@@ -3,6 +3,8 @@
 //! nothing. Interface text is translated; a case's own text (titles, names, notes) is the person's
 //! and shown as it is.
 
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _};
+use craft::ui::pickers::Select;
 use egui::{RichText, Ui};
 use serde_json::{Value, json};
 use wordcraft_assist::cases::record::{MAX_FACTORS, MAX_SHORT, MAX_TEXT};
@@ -249,18 +251,21 @@ fn picker<T: PartialEq + Copy>(
     let mut chosen = None;
     ui.horizontal(|ui| {
         let name = ui.label(RichText::new(tl!(label)).small());
+        let none = table.len();
+        let mut entries: Vec<Entry<usize>> = table.iter().enumerate().map(|(i, (_, text))| Entry::new(i, tl!(text))).collect();
+        if optional {
+            entries.insert(0, Entry::new(none, tl!("Not set")));
+        }
+        let selected = current.and_then(|current| table.iter().position(|(value, _)| *value == current)).unwrap_or(none);
         let shown = current.map_or_else(|| tl!("Not set").to_string(), |v| word(table, v).to_string());
-        let combo = craft_ui::ComboBox::from_id_salt(salt).selected_text(shown).width(170.0).show_ui(ui, |ui| {
-            if optional && ui.selectable_label(current.is_none(), tl!("Not set")).clicked() {
-                chosen = Some(None);
-            }
-            for (value, w) in table {
-                if ui.selectable_label(current == Some(*value), tl!(w)).clicked() {
-                    chosen = Some(Some(*value));
-                }
-            }
-        });
-        combo.response.labelled_by(name.id);
+        let picked = Select::new(tl!(label).to_string(), Bind::given(selected), &entries).id_salt(salt).unlisted_label(shown).show(ui);
+        if !craft::ui::runtime::measure::active(ui.ctx()) && !ui.is_sizing_pass() {
+            chosen = picked
+                .events
+                .committed()
+                .and_then(|i| if *i == none && optional { Some(None) } else { table.get(*i).map(|(value, _)| Some(*value)) });
+        }
+        picked.response.labelled_by(name.id);
     });
     chosen
 }
@@ -395,22 +400,17 @@ fn new_case(app: &mut WordApp, ui: &mut Ui, listing: Option<&Listing>) {
     ui.horizontal(|ui| {
         let name = ui.label(RichText::new(tl!("Client")).small());
         let walls = listing.map(|l| l.walls.as_slice()).unwrap_or_default();
-        let shown = draft
-            .wall
-            .as_ref()
-            .and_then(|id| walls.iter().find(|w| w.id == *id))
-            .map_or_else(|| tl!("New client").to_string(), |w| w.name.for_person().to_string());
-        let combo = craft_ui::ComboBox::from_id_salt("case_client").selected_text(shown).width(170.0).show_ui(ui, |ui| {
-            if ui.selectable_label(draft.wall.is_none(), tl!("New client")).clicked() {
-                draft.wall = None;
-            }
-            for wall in walls {
-                if ui.selectable_label(draft.wall.as_ref() == Some(&wall.id), wall.name.for_person()).clicked() {
-                    draft.wall = Some(wall.id.clone());
-                }
-            }
-        });
-        combo.response.labelled_by(name.id);
+        let mut entries = vec![Entry::new(0usize, tl!("New client"))];
+        entries.extend(walls.iter().enumerate().map(|(i, wall)| Entry::new(i + 1, wall.name.for_person().to_string())));
+        let selected = draft.wall.as_ref().and_then(|id| walls.iter().position(|wall| wall.id == *id)).map_or(0, |i| i + 1);
+        let picked = Select::new(tl!("Client"), Bind::given(selected), &entries).id_salt("case_client").show(ui);
+        if !craft::ui::runtime::measure::active(ui.ctx())
+            && !ui.is_sizing_pass()
+            && let Some(chosen) = picked.events.committed()
+        {
+            draft.wall = chosen.checked_sub(1).and_then(|i| walls.get(i)).map(|wall| wall.id.clone());
+        }
+        picked.response.labelled_by(name.id);
     });
     if draft.wall.is_none() {
         if draft.client.is_empty() {

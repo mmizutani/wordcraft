@@ -269,6 +269,7 @@ pub enum FieldChange {
         append: Vec<Revision>,
     },
     Settings(Box<Settings>),
+    FitState(Option<Box<crate::shrink::FitState>>),
     Core(CoreProps),
     Sources(Vec<Source>),
     CustomProps(Vec<CustomProp>),
@@ -593,6 +594,7 @@ impl ChangeSet {
             comments,
             revisions,
             settings,
+            fit_state,
             core,
             sources,
             custom_props,
@@ -632,6 +634,9 @@ impl ChangeSet {
         }
         if *settings != before.settings {
             f.push(FieldChange::Settings(Box::new(settings.clone())));
+        }
+        if *fit_state != before.fit_state {
+            f.push(FieldChange::FitState(fit_state.clone().map(Box::new)));
         }
         if *core != before.core {
             f.push(FieldChange::Core(core.clone()));

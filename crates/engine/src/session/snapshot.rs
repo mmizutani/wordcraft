@@ -7,6 +7,8 @@ impl Session {
     pub fn set_document(&mut self, doc: Document) {
         self.autocap = None;
         let replaced = self.document_id;
+        self.md_source = None;
+        self.md_file = Default::default();
         self.document_id = next_document_id();
         if let Some(at) = self.order.iter_mut().find(|d| **d == replaced) {
             *at = self.document_id;
@@ -24,6 +26,7 @@ impl Session {
         self.math = None;
         self.sel = Selection::caret(self.doc.start_of(StoryRef::Body));
         self.pending = None;
+        self.pending_at = None;
         self.typing = None;
         self.also_selected.clear();
         self.member = None;
@@ -52,7 +55,7 @@ impl Session {
     /// A snapshot to put back with [`Session::restore`], for a caller that runs a command and
     /// may want to take it back without a trace (cheap: the document's blocks are shared).
     ///
-    /// Covered: `doc`, `sel`, the undo stack (its length, and its oldest steps when it is near
+    /// Covered: `doc`, `sel`, `pending` with `pending_at`, the undo stack (its length, and its oldest steps when it is near
     /// the limit), `redo`, the open typing group, the pending `join_next_undo`,
     /// `join_next_equation_edit` and body replacement promises, whether the typing group has a
     /// step of its own, and `dirty`. `rev`,
@@ -72,7 +75,8 @@ impl Session {
             doc,
             sel,
             view: _,
-            pending: _,
+            pending,
+            pending_at,
             last_highlight: _,
             // Set once for a room's copy; no command changes it.
             confined: _,
@@ -80,6 +84,7 @@ impl Session {
             file_name: _,
             // The custom dictionary file, like the file path: host wiring, not an edit.
             user_dict_path: _,
+            default_user_dict_path: _,
             dirty,
             clipboard: _,
             // Like the clipboard: what the next paste can make a move of.
@@ -99,10 +104,13 @@ impl Session {
             assistant: _,
             initials: _,
             painter: _,
+            copied_format: _,
             status: _,
             // Headers just created to edit: closing checks they still exist and are empty.
             new_header_parts: _,
             hf_return: _,
+            // Which navigated style change Accept/Reject acts on: it checks the selection itself.
+            review_style: _,
             history,
             undo_evicted,
             redo,
@@ -114,11 +122,14 @@ impl Session {
             autocap: _,
             rev: _,
             protect_facts: _,
+            format_state: _,
             cache: _,
             layout: _,
             // The word being typed, like `column`: valid only while `sel` is where typing left it.
             typing: _,
             originals: _,
+            md_source: _,
+            md_file: _,
             picture_looks: _,
             last_command: _,
             recording: _,
@@ -154,11 +165,14 @@ impl Session {
             prefs: _,
             system_region: _,
             keymap: _,
+            // Derived from `document_id` and `rev`: rebuilt on the next read, not an edit.
+            findings: _,
             ribbon: _,
             // A preference for new documents, like `prefs`: not part of this document.
             editing_lang: _,
             // Equation editing mode, like `view`: not part of the document or its history.
             math: _,
+            math_left: _,
             math_latex: _,
             math_normal_text: _,
             // The save password, like the file path: not an edit to the document.
@@ -185,6 +199,8 @@ impl Session {
         EditSnapshot {
             doc: doc.clone(),
             sel: sel.clone(),
+            pending: pending.clone(),
+            pending_at: pending_at.clone(),
             history_len: history.len(),
             evicted: *undo_evicted,
             head,
@@ -200,12 +216,14 @@ impl Session {
     }
 
     /// Put a snapshot back: the commands run since leave no trace in the document, the
-    /// selection or undo/redo (undo steps the limit pushed out meanwhile come back). The layout
+    /// selection, the formatting waiting at the caret or undo/redo (undo steps the limit pushed out meanwhile come back). The layout
     /// is recomputed.
     pub fn restore(&mut self, snap: EditSnapshot) {
         let EditSnapshot {
             doc,
             sel,
+            pending,
+            pending_at,
             history_len,
             evicted,
             head,
@@ -231,6 +249,8 @@ impl Session {
             self.record_changes();
         }
         self.sel = sel;
+        self.pending = pending;
+        self.pending_at = pending_at;
         self.also_selected.clear();
         self.member = None;
         self.history.truncate(history_len);
@@ -272,6 +292,7 @@ impl Session {
         let spec = self.registry.get(id)?;
         (spec.enabled)(self)
             .or_else(|| self.refused_by_role(spec.mutates))
+            .or_else(|| crate::cmd::md_source::refusal(self, id, spec.mutates))
             .or_else(|| if spec.mutates { crate::cmd::protect::greyed_out(self, id, || self.protect_facts()) } else { None })
     }
 
@@ -294,6 +315,10 @@ impl Session {
         let facts = self.protect_facts.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
         if facts.as_ref().is_some_and(|((_, r, _), _)| *r != rev) {
             *facts = None;
+        }
+        let format_state = self.format_state.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if format_state.as_ref().is_some_and(|c| c.rev() != rev) {
+            *format_state = None;
         }
     }
 

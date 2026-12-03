@@ -515,31 +515,47 @@ impl WordApp {
 
     pub(super) fn settle_cloud_room(&mut self, now: f64) {
         let document = self.session.document_id();
-        let Some(service) = &self.services.cloud else { return };
+        let Some(active_service) = &self.services.cloud else { return };
         let has_drafts = crate::panes::has_comment_drafts(self);
         let composing = !self.canvas.ime_preedit.is_empty();
-        let Some(room) = self.cloud.rooms.get_mut(&document) else { return };
-        let before = room.message.clone();
-        if room.reopening.is_some() {
-            if let Some(file_revision) = room.tick_reopen(&mut self.session, service, now, has_drafts, composing)
-                && let Some(entry) = self.cloud.documents.get_mut(&document)
-            {
-                entry.revision = entry.revision.max(file_revision);
+        if let Some(room) = self.cloud.rooms.get_mut(&document) {
+            let before = room.message.clone();
+            if room.reopening.is_some() {
+                if let Some(file_revision) = room.tick_reopen(&mut self.session, active_service, now, has_drafts, composing)
+                    && let Some(entry) = self.cloud.documents.get_mut(&document)
+                {
+                    entry.revision = entry.revision.max(file_revision);
+                }
+            } else {
+                room.tick(&mut self.session, active_service, now, has_drafts, composing);
             }
-        } else {
-            room.tick(&mut self.session, service, now, has_drafts, composing);
+            let published = room.tick_publish(active_service, now);
+            room.grants.poll();
+            if !room.replica.needs_recovery() && room.reopening.is_none() && !room.check_role {
+                room.presence.tick(&room.id, &room.replica, &self.session, active_service, now);
+            }
+            let status = room.message.as_ref().filter(|message| Some(*message) != before.as_ref()).cloned();
+            self.sync_cloud_room_role();
+            if let Some(message) = status {
+                self.status(message);
+            }
+            if let Some(result) = published {
+                self.finish_room_publish(document, result);
+            }
         }
-        let published = room.tick_publish(service, now);
-        room.grants.poll();
-        if !room.replica.needs_recovery() && room.reopening.is_none() && !room.check_role {
-            room.presence.tick(&room.id, &room.replica, &self.session, service, now);
+        // A publication queued before View › Switch Windows still starts and settles for the
+        // document it belongs to, as ordinary cloud saves do across every open document.
+        let Some(service) = &self.services.cloud else { return };
+        let mut parked = Vec::new();
+        for (&document, room) in self.cloud.rooms.iter_mut() {
+            if document == self.session.document_id() {
+                continue;
+            }
+            if let Some(result) = room.tick_publish(service, now) {
+                parked.push((document, result));
+            }
         }
-        let status = room.message.as_ref().filter(|message| Some(*message) != before.as_ref()).cloned();
-        self.sync_cloud_room_role();
-        if let Some(message) = status {
-            self.status(message);
-        }
-        if let Some(result) = published {
+        for (document, result) in parked {
             self.finish_room_publish(document, result);
         }
     }
@@ -632,8 +648,8 @@ impl WordApp {
         } else {
             ui.label(tl!("Save this document to Cloud before sharing it."));
         }
-        if let Some((message, _)) = &self.status_msg {
-            ui.label(message);
+        if let Some(status) = self.status_message() {
+            ui.label(status.text.as_str());
         }
     }
 

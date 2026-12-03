@@ -8,7 +8,7 @@ use super::{
     },
     store::{Save, SaveRequest, Store},
 };
-use crate::room_model::{RoomModelError, apply, checkpoint, propose, replay, write_checkpoint};
+use crate::room_model::{RoomModelError, apply, checkpoint, propose, publish, replay, write_checkpoint};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -450,7 +450,7 @@ impl Api {
             }
             replayed => replayed?,
         };
-        write_checkpoint(&document).map_err(activation_error)
+        publish(&document).map_err(activation_error)
     }
 
     async fn propose_change(&self, room: &Room, base: u64, change: &ChangeSet) -> ApiResult<(ChangeSet, Option<Document>)> {
