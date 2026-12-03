@@ -1,6 +1,8 @@
 import base64
 import gzip
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -81,6 +83,37 @@ class ExportHtmlTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("wordcraft-web-a1b2_bg.wasm", result.stderr)
         self.assertEqual(self.output.read_text(encoding="utf-8"), "previous export")
+
+    @unittest.skipUnless(shutil.which("rustc"), "Rust is required to test the web font build")
+    def test_web_build_embeds_the_shared_japanese_document_and_interface_face(self):
+        font_dir = self.root / "fonts"
+        font_dir.mkdir()
+        faces = (
+            ("Shippori Mincho", "Regular", "mincho.ttf", "Jpan,Latn"),
+            ("BIZ UDPGothic", "Regular", "gothic.ttf", "Jpan,Latn"),
+            ("BIZ UDPGothic", "Bold", "gothic-bold.ttf", "Jpan,Latn"),
+            ("Noto Sans Georgian", "Regular", "georgian.ttf", "Geor"),
+        )
+        lines = []
+        for family, style, file, scripts in faces:
+            path = font_dir / file
+            path.touch()
+            lines.append(f"{family} | {style} | fonts/{file} | {scripts}\n")
+        (font_dir / "manifest.txt").write_text("".join(lines), encoding="utf-8")
+        executable = self.root / "font-build"
+        subprocess.run(
+            ["rustc", "--edition=2024", ROOT.parents[1] / "crates/fonts/build.rs", "-o", executable],
+            check=True,
+        )
+        env = dict(os.environ, CARGO_CFG_TARGET_ARCH="wasm32", CRAFT_FONTS_DIR=str(self.root),
+                   CRAFT_FONTS_REQUIRED="1", OUT_DIR=str(self.root))
+        result = subprocess.run([executable], env=env, capture_output=True, text=True, check=True)
+        self.assertNotIn("cargo::error", result.stdout)
+        generated = (self.root / "craft_fonts.rs").read_text(encoding="utf-8")
+        self.assertIn('family: "BIZ UDPGothic", style: "Regular", scripts: &["Jpan", "Latn"]', generated)
+        self.assertIn('family: "Noto Sans Georgian"', generated)
+        self.assertNotIn("gothic-bold.ttf", generated)
+        self.assertNotIn("mincho.ttf", generated)
 
 
 if __name__ == "__main__":

@@ -68,12 +68,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: pages-web
-      - uses: storytold/craft-common-actions/actions/install-trunk@main
+      - uses: storytold/craft-common-actions/actions/install-trunk@27a978f0ac7672681700ceacc9c8e9930d367e4d # v1.0.0
       # Same craft-fonts pin as release.yml (craft-fonts-ref), so the site embeds the same fonts.
-      - uses: storytold/craft-common-actions/actions/checkout-craft-fonts@main
+      - uses: storytold/craft-common-actions/actions/checkout-craft-fonts@27a978f0ac7672681700ceacc9c8e9930d367e4d # v1.0.0
         with:
           ref: b076417b5880bd4154bd22f00695b1d28c6bea83
-      - uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
+      - uses: storytold/craft-common-actions/actions/checkout-craft-i18n@573da13549209f315204e959a17167ace519b7a7 # unreleased main snapshot
       - name: Build and zip
         env:
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts

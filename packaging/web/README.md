@@ -27,6 +27,8 @@ The editor can open, edit and save local files offline. Features that connect to
 as the hosted cloud document library, need their own deployment.
 The exporter builds for size by default using Cargo's `z` optimisation level and fat LTO.
 It uses the normal `CRAFT_FONTS_DIR` and `CRAFT_I18N_DIR` build inputs when set.
+Set `CRAFT_FONTS_DIR` to the [craft-fonts checkout used by Pages](../../.github/workflows/pages.yml)
+to bundle the Japanese face used for document text and file names.
 
 To package an existing WordCraft Trunk build or unpacked release ZIP, pass the directory
 containing its `index.html` and companion assets. This path only needs Python. For a raw Trunk
