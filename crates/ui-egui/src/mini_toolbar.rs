@@ -219,7 +219,13 @@ pub(crate) fn members(app: &mut WordApp, ui: &mut Ui, preview: bool) {
                         let b = Button::command(CommandRef::new(id)).icon(crate::icons::spec(icon)).tooltip(tip.to_string()).show(ui);
                         preview_on_hover(app, b.hover, b.response.enabled(), id, json!({}), preview);
                     }
-                    ui.menu_button(tl!("Assistant"), |ui| crate::assist::action_items(ui, app));
+                    crate::ribbon::common::menu_button(
+                        ui,
+                        Button::new(tl!("Assistant").to_string()).icon(crate::icons::spec("assistant")).tooltip(tl!("Assistant").to_string()),
+                        tl!("Assistant").to_string(),
+                        None,
+                        |ui, _| crate::assist::action_items(ui, app),
+                    );
                 });
 
                 Row::new().gap(Gap::Tight).show(ui, |ui, _| {

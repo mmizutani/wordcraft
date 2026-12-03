@@ -508,6 +508,7 @@ fn a_control_click_on_create_makes_no_case() {
     let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 3000.0)).build_eframe(move |_| a);
     h.run_steps(4);
     crate::assist::memory::tests::control_click(&mut h, "Create");
+    assert_eq!(h.state().assist.notice.as_deref(), Some(crate::assist::memory::YOURS), "the control click reached the guard");
     assert!(!cases_dir(&folder).exists(), "the control channel's click made a case");
     h.get_by_label("Create").click();
     h.run_steps(3);
@@ -537,10 +538,10 @@ fn a_form_opened_on_one_case_never_saves_into_another() {
     // Facts has an Edit too; the note's is the last.
     h.get_all_by_label("Edit").last().unwrap().click();
     h.run_steps(2);
-    assert!(h.query_by_label("Save").is_some(), "the note form is open");
+    assert!(h.query_by_label("Cancel").is_some(), "the note form is open");
     h.state_mut().bind_case(Some(c.neighbor.clone()));
     h.run_steps(2);
-    assert!(h.query_by_label("Save").is_none(), "rebinding closed the form");
+    assert!(h.query_by_label("Cancel").is_none(), "rebinding closed the form");
 
     h.get_all_by_label("Edit").last().unwrap().click();
     h.run_steps(2);
@@ -549,11 +550,12 @@ fn a_form_opened_on_one_case_never_saves_into_another() {
     h.get_by_label("Rule").type_text(" PLANTED");
     h.run_steps(2);
     h.state_mut().assist.cases.drafts.on = Some(c.here.clone());
-    h.get_by_label("Save").click();
+    // The ribbon has a Save too; the form's is the last.
+    h.get_all_by_label("Save").last().unwrap().click();
     h.run_steps(2);
     let notice = h.state().assist.notice.clone().unwrap_or_default();
     assert!(notice.contains("another case"), "{notice}");
-    assert!(h.query_by_label("Save").is_none(), "the refused form closed");
+    assert!(h.query_by_label("Cancel").is_none(), "the refused form closed");
     assert_eq!([shelf.open(&c.here).unwrap(), shelf.open(&c.neighbor).unwrap()], before, "neither case changed");
     for entry in walkdir(&cases_dir(&folder).join(c.neighbor.wall.as_str()).join(c.neighbor.case.as_str())) {
         let text = std::fs::read_to_string(&entry).unwrap_or_default();
@@ -1102,6 +1104,7 @@ fn a_cards_not_this_is_the_persons_alone() {
     let waiting = |a: &WordApp| entries(a).iter().any(|e| matches!(e, Entry::CaseCard { card: Card::Facts(_), answer: None, .. }));
     assert!(waiting(h.state()));
     crate::assist::memory::tests::control_click(&mut h, "Not this");
+    assert_eq!(h.state().assist.notice.as_deref(), Some(crate::assist::memory::YOURS), "the control click reached the guard");
     assert!(waiting(h.state()), "the control channel's click dismissed the card");
     h.get_by_label("Not this").click();
     h.run_steps(3);
@@ -1133,6 +1136,7 @@ fn with_cards_only_a_models_note_is_a_card_and_nothing_is_stored_until_keep() {
     assert!(entries(h.state()).iter().any(|e| matches!(e, Entry::CaseCard { card: Card::Write(ModelWrite::Note(_)), answer: None, .. })));
     assert!(h.query_by_label_contains(MODEL_NOTE).is_some(), "the card shows the whole text");
     crate::assist::memory::tests::control_click(&mut h, "Keep");
+    assert_eq!(h.state().assist.notice.as_deref(), Some(crate::assist::memory::YOURS), "the control click reached the guard");
     assert_eq!(notes_of(&folder, &c.here).len(), 1, "the control channel's click on Keep");
     h.get_by_label("Keep").click();
     h.run_steps(3);
@@ -1155,6 +1159,7 @@ fn the_quiet_rows_confirm_is_the_persons_alone() {
     let mut h = harness(a);
     assert!(h.query_by_label_contains("Noted for this case:").is_some());
     crate::assist::memory::tests::control_click(&mut h, "Confirm");
+    assert_eq!(h.state().assist.notice.as_deref(), Some(crate::assist::memory::YOURS), "the control click reached the guard");
     assert!(!notes_of(&folder, &c.here)[1].1, "the control channel's click confirmed it");
     h.get_by_label("Confirm").click();
     h.run_steps(3);
@@ -1264,8 +1269,11 @@ fn a_models_lesson_marker_is_a_card_and_stores_nothing_until_the_persons_keep() 
     assert!(h.query_by_label_contains(LESSON).is_some(), "the card shows the whole text");
     assert!(h.query_by_label_contains("every client").is_some(), "and says where it goes");
     crate::assist::memory::tests::control_click(&mut h, "Keep");
+    assert_eq!(h.state().assist.notice.as_deref(), Some(crate::assist::memory::YOURS), "the control click reached the guard");
     assert!(kept(&folder).is_empty(), "the control channel's click on Keep");
+    h.state_mut().assist.notice = None;
     crate::assist::memory::tests::control_click(&mut h, "Not this");
+    assert_eq!(h.state().assist.notice.as_deref(), Some(crate::assist::memory::YOURS), "the control click reached the guard");
     assert!(entries(h.state()).iter().any(|e| matches!(e, Entry::CaseCard { card: Card::Lesson(_), answer: None, .. })), "still waiting");
     h.get_by_label("Keep").click();
     h.run_steps(3);
@@ -1377,10 +1385,11 @@ fn the_second_of_two_lessons_can_be_edited_from_the_list() {
     // The lessons list ends the page: its last Edit is the second lesson's.
     h.get_all_by_label("Edit").last().unwrap().click();
     h.run_steps(3);
-    assert!(h.query_by_label("Save").is_some(), "the second lesson's editor is open");
+    assert!(h.query_by_label("Cancel").is_some(), "the second lesson's editor is open");
     h.state_mut().assist.cases.drafts.lesson_edit = Some((second, "Second lesson, reworded.".into()));
     h.run_steps(2);
-    h.get_by_label("Save").click();
+    // The ribbon has a Save too; the form's is the last.
+    h.get_all_by_label("Save").last().unwrap().click();
     h.run_steps(3);
     let texts: Vec<String> = shelf.lessons().lessons.iter().map(|l| l.text.for_person().to_string()).collect();
     assert_eq!(texts, ["First lesson.", "Second lesson, reworded."]);

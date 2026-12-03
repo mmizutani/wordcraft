@@ -209,6 +209,7 @@ fn every_control_fits_inside_the_bar() {
         "Font Color",
         "Increase Font Size",
         "Decrease Font Size",
+        "Assistant",
     ] {
         let r = member(&h, label).unwrap_or_else(|| panic!("the bar has {label}"));
         rects.push((label.to_string(), r));

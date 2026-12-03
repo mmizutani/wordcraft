@@ -623,8 +623,10 @@ fn model_menus(app: &mut WordApp, ui: &mut Ui, t: &Tokens, menus: &Menus, busy: 
             }
             entry
         }));
-        let combo =
-            Select::new(tl!("Model"), Bind::given(menus.chosen_model.clone()), &choices).id_salt("assistant_model").unlisted_label(shown).show(ui);
+        let combo = Select::new(tl!("Model"), Bind::given(menus.chosen_model.clone()), &choices)
+            .id_salt("assistant_model")
+            .unlisted_label(shown.clone())
+            .show(ui);
         if !craft::ui::runtime::measure::active(ui.ctx())
             && !ui.is_sizing_pass()
             && let Some(id) = combo.value()
@@ -632,6 +634,8 @@ fn model_menus(app: &mut WordApp, ui: &mut Ui, t: &Tokens, menus: &Menus, busy: 
             let _ = app.run("assist.model", json!({"id": id}));
         }
         let button = combo.response.labelled_by(label.id).on_disabled_hover_text(tl!(WAIT));
+        // Read the effective model aloud even when the selected option is Default.
+        ui.ctx().accesskit_node_builder(button.id, |node| node.set_value(shown));
         if let Some(why) = &menus.unknown_because {
             button.on_hover_text(tl!(why));
         }
@@ -658,7 +662,8 @@ fn model_menus(app: &mut WordApp, ui: &mut Ui, t: &Tokens, menus: &Menus, busy: 
         {
             let _ = app.run("assist.effort", json!({"level": level}));
         }
-        combo.response.labelled_by(label.id).on_disabled_hover_text(tl!(WAIT));
+        let button = combo.response.labelled_by(label.id).on_disabled_hover_text(tl!(WAIT));
+        ui.ctx().accesskit_node_builder(button.id, |node| node.set_value(shown));
     }
 }
 

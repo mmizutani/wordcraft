@@ -103,6 +103,8 @@ impl Pane {
         let mut spec = PaneSpec::new(tl!(self.title()).to_owned(), self.default_state(), float);
         spec.limits = SizeLimits::at_least(vec2(size.pane.least, 0.0));
         spec.edges = PaneEdges::SIDES;
+        // The Assistant keeps the prompt fixed and scrolls just the transcript or Details.
+        spec.collection_body = self == Self::Assistant;
         spec
     }
 
@@ -167,7 +169,7 @@ impl Pane {
     }
 }
 
-/// Draws the body of `pane`. The pane area scrolls it, so no body brings a scroll area of its own.
+/// Draws the body of `pane`. The pane area scrolls bodies that do not manage their own scrolling.
 fn pane_body(app: &mut WordApp, ui: &mut Ui, pane: Pane) {
     match pane {
         Pane::SmartArtText => crate::dialogs_smart_art::text_pane(app, ui),

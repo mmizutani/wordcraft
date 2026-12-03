@@ -115,6 +115,7 @@ mod tests {
         let mut h = harness(a);
         assert!(h.query_by_label_contains("Now: ").is_some(), "the card shows the note as it stands");
         crate::assist::memory::tests::control_click(&mut h, "Keep");
+        assert_eq!(h.state().assist.notice.as_deref(), Some(crate::assist::memory::YOURS), "the control click reached the guard");
         assert_eq!(notes_of(&folder, &c.here)[0].0, HERE, "the control channel's Keep");
         h.get_by_label("Keep").click();
         h.run_steps(3);
@@ -258,6 +259,7 @@ mod tests {
         h.run_steps(4);
         assert_eq!(h.state_mut().execute("assist.memory.case.review", json!({})), Err(crate::assist::memory::YOURS.to_string()), "a script's");
         crate::assist::memory::tests::control_click(&mut h, "Review this case");
+        assert_eq!(h.state().assist.notice.as_deref(), Some(crate::assist::memory::YOURS), "the control click reached the guard");
         assert!(h.state().assist.conversation.is_none(), "the control channel's click started a conversation");
         assert!(seen.lock().unwrap().turns.is_empty());
         h.get_by_label("Review this case").click();

@@ -520,9 +520,10 @@ mod tests {
         let shown = drawn(h.state_mut(), now, None);
         let [m] = shown.as_slice() else { panic!("{shown:?}") };
         assert_eq!((m.caret, m.rects.len()), (None, 0), "nothing of Ada's hidden header is drawn: {m:?}");
-        // Body text is still drawn where it shows.
+        // Bring the person's view to the body selection after hiding the page margins.
         runs(&mut ada, "insert.closeHeader", json!({}));
-        runs(&mut ada, "select.text", json!({"text": "Line 151 "}));
+        runs(&mut ada, "select.text", json!({"text": "Line 150 "}));
+        owner(h.state_mut(), "select.text", json!({"text": "Line 150 "}));
         h.run_steps(3);
         let shown = drawn(h.state_mut(), now, None);
         let [m] = shown.as_slice() else { panic!("{shown:?}") };

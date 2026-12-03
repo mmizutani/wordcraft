@@ -999,7 +999,6 @@ mod tests;
 /// `file.options`, which checks the folders. The web app reaches no files, so it has none of this.
 fn agents(app: &mut WordApp, ui: &mut Ui) {
     use wordcraft_engine::agent_files::AgentFiles;
-    section(ui, "Agents");
     ui.label(tl!("Every command is available to scripts and AI agents: run `wordcraft-cli mcp` for an MCP server, or start the app with `--control <port>` for the JSON control channel."));
     if cfg!(target_arch = "wasm32") {
         return;
