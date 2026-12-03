@@ -22,6 +22,7 @@ use wordcraft_ui_egui::prefs::Prefs;
 use wordcraft_ui_egui::{Services, WordApp};
 
 mod font_store;
+mod local_assistant;
 const CANVAS_ID: &str = "wordcraft_canvas";
 const LOADING_ID: &str = "wordcraft_loading";
 
@@ -49,6 +50,7 @@ pub fn start() {
             .then(|| query_param("room"))
             .flatten()
             .filter(|id| id.len() == 32 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
+        let assistant_key = bridge.is_none().then(|| local_assistant::launch_key(&document)).flatten();
         let dirty = Rc::new(Cell::new(false));
         let mut options = eframe::WebOptions::default();
         if query().contains("webgl")
@@ -131,6 +133,9 @@ pub fn start() {
                     } else if cloud_enabled {
                         services.cloud = Some(crate::cloud::service(cc.egui_ctx.clone()));
                         services.cloud_room_base_url = room_base_url();
+                    }
+                    if let Some(key) = assistant_key {
+                        services.local_assistant = Some(local_assistant::service(cc.egui_ctx.clone(), key));
                     }
                     let requests = crate::api::install(ctx.clone());
                     let mut app =

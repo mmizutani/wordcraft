@@ -51,9 +51,20 @@ pub(crate) fn help_entries(app: &WordApp) -> Vec<HelpEntry> {
         .iter()
         .filter(|c| !crate::dialogs::NOT_IN_SEARCH.contains(&c.id))
         .map(|c| {
-            let command =
-                if c.id == "view.paperColor" { CommandRef::with_params("file.options", json!({"pane": "general"})) } else { CommandRef::new(c.id) };
-            let entry = HelpEntry::new(command, tl!(c.label).to_string()).with_english(c.label.to_string());
+            let local_assistant = app.services.local_assistant.is_some() && c.id == "assist.rewrite";
+            let command = if local_assistant {
+                CommandRef::with_params("assist.pane", json!({"value": true}))
+            } else if c.id == "view.paperColor" {
+                CommandRef::with_params("file.options", json!({"pane": "general"}))
+            } else {
+                CommandRef::new(c.id)
+            };
+            let (label, english) = if local_assistant {
+                (tl!("Open Assistant for Rewrite…").to_string(), "Open Assistant for Rewrite…")
+            } else {
+                (tl!(c.label).to_string(), c.label)
+            };
+            let entry = HelpEntry::new(command, label).with_english(english.to_string());
             match crate::app::command_board::location_path(c.location) {
                 Some(path) => entry.with_path(path.into_iter().map(|part| tl!(part).to_string())),
                 None => entry,

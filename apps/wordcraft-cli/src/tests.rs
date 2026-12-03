@@ -305,6 +305,7 @@ fn every_agent_entry_point_refuses_to_start_without_both_roots() {
         ("mcp", Agent),
         ("call", NotAgent("sends one request using the window owner or room participant credential")),
         ("zotero", NotAgent("runs one named Zotero command; Zotero's replies edit citations and name no file")),
+        ("local-assistant", NotAgent("serves the built editor on loopback and its account API; names no document file")),
     ];
     assert_eq!(table.iter().map(|(name, _)| *name).collect::<Vec<_>>(), SUBCOMMANDS);
 
