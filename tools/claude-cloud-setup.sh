@@ -60,7 +60,7 @@ fi
 # Tools the script itself and the build use. The cloud image ships GNU Unifont, which covers
 # Myanmar without reordering it, so font fallback picks it and the layout crate's Myanmar shaping
 # tests fail; Padauk (SIL OFL) gives fallback a real Myanmar face, as on the CI runners.
-APT_PACKAGES="$APT_PACKAGES build-essential curl ca-certificates git fonts-sil-padauk"
+APT_PACKAGES="$APT_PACKAGES build-essential cmake libclang-dev curl ca-certificates git fonts-sil-padauk"
 # TLC (see below) needs Java 11 or later; an image that has a Java keeps it.
 java -version >/dev/null 2>&1 || APT_PACKAGES="$APT_PACKAGES default-jre-headless"
 

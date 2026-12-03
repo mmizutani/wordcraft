@@ -17,6 +17,25 @@ fn window(text: &str) -> WordApp {
     a
 }
 
+#[test]
+fn dictation_backend_changes_require_the_persons_own_command() {
+    let mut app = window("Contract");
+    super::tick(&mut app);
+    let params = json!({"backend": "openai"});
+    let error = app.execute("assist.voice.backend", params.clone()).unwrap_err();
+    assert!(error.contains("Only you"), "{error}");
+    app.synthetic_pending = true;
+    let error = app.run("assist.voice.backend", params.clone()).unwrap_err();
+    assert!(error.contains("Only you"), "{error}");
+    app.synthetic_pending = false;
+    app.execute("tools.macros", json!({"define": {"name": "Change dictation", "steps": [{"command": "assist.voice.backend", "params": params}]}}))
+        .unwrap();
+    app.run("tools.macros", json!({"run": "Change dictation"})).unwrap();
+    assert!(app.status_msg.as_ref().is_some_and(|(error, _)| error.contains("Only you")), "{:?}", app.status_msg);
+    assert!(!super::voice::active(&app));
+    assert!(app.session.ui_requests.is_empty());
+}
+
 /// Frames until the assistant's turn ended and the window has every change the room took.
 fn settle(a: &mut WordApp) {
     let ctx = egui::Context::default();

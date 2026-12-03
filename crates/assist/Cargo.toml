@@ -29,6 +29,10 @@ chrono = { workspace = true }
 # new empty folder each agent starts in, whose name nobody can guess. The web build has neither.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ureq = { workspace = true }
+# Verify the offline model in a temporary file and publish it atomically.
+tempfile = "3"
+# Embedded CPU inference; both the bindings and bundled patched whisper.cpp are MIT/Apache-2.0.
+whispercpp = { version = "0.2.1", default-features = false }
 base64 = { workspace = true }
 getrandom = { workspace = true }
 # The ChatGPT sign-in at rest (`chatgpt::vault`): sealed with AES-256-GCM, whose key is in the

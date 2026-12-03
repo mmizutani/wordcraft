@@ -1,2 +1,7 @@
 [alias]
 xtask = "run --package xtask --"
+
+[env]
+# ggml uses a portable CPU baseline when a reproducible-build epoch is set.
+# A release must also run on machines older than its build host.
+SOURCE_DATE_EPOCH = { value = "0", force = false }

@@ -172,6 +172,13 @@ cleanup. WordCraft enables only writing; PDF import and its image decoders are n
 
 No Microsoft, Adobe, Avid or Autodesk icons, images, templates or artwork are included.
 
+Offline dictation
+
+Desktop builds include whisper.cpp (Copyright (c) 2023-2026 The ggml authors) through the
+whispercpp Rust bindings (MIT OR Apache-2.0; MIT notice Copyright (c) 2015 The Rust Project
+Developers). The optional Whisper model weights are Copyright (c) 2022 OpenAI. The MIT License
+printed below applies to these components. WordCraft downloads the GGML weights on request.
+
 Bundled egui font icons
 
 The canonical egui0.37 dependency includes egui-icons.ttf (a small subset of emoji-icon-font)

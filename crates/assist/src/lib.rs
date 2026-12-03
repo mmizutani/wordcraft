@@ -52,12 +52,16 @@ pub mod context;
 mod fake;
 mod feedback;
 pub mod knowledge;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod local_voice;
 mod markers;
 pub mod memory;
 pub mod offers;
 pub mod output;
 pub mod tools;
 pub mod transcript;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod voice_model;
 
 pub use assistant::{AssistError, Assistant, MAX_EVENTS_PER_POLL, MAX_PROMPT, Options, role_for};
 pub use backend::{

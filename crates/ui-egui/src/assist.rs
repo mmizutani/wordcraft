@@ -425,6 +425,7 @@ pub(crate) fn handle(app: &mut WordApp, req: &Value) -> Result<Value, String> {
         "chatgptSignIn" => chatgpt::sign_in(app),
         "chatgptCancel" => chatgpt::cancel(app),
         "chatgptSignOut" => chatgpt::sign_out(app),
+        "voice" => voice::handle(app, req),
         "memory" => memory::read(app),
         what if what.starts_with("memory.") => memory::write(app, what, req),
         other => Err(format!("`{}`: not an assistant request", other.chars().take(40).collect::<String>())),

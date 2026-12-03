@@ -141,20 +141,27 @@ are.
 
 ### Dictate a question or editing request
 
-In the desktop Assistant pane, choose **Start dictation** and speak for up to 60 seconds.
-Choose **Finish** to send the recording to OpenAI for transcription, or **Cancel dictation**
-to discard it locally. At the time limit WordCraft stops the microphone and waits for your choice.
-Audio stays in memory and the transcription request includes only the recording.
-After upload, **Discard transcript** keeps the result out of your draft.
+The desktop Assistant pane uses on-device transcription by default. On first use, choose
+**Download from Hugging Face (148 MB)** to install multilingual Whisper base. WordCraft verifies the model
+and keeps it in the `voice-models` folder in your WordCraft settings. You can also copy the
+[official model file](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin)
+there as `ggml-base.bin` for an offline installation.
 
-WordCraft appends the transcript to this document's prompt. Correct names, amounts or clause
-numbers, then choose **Send** (or **Write** in draft mode). The selected assistant handles the
-message with the same document, attached knowledge, role and editing tools as a typed request.
+Choose **Start dictation**, speak for up to 60 seconds, then choose **Finish**. The microphone
+stops at the time limit and waits for your choice. On-device transcription keeps the recording
+on your computer and works offline without an API key. Review the transcript in the current
+document's prompt, then choose **Send** (or **Write** in draft mode). A signed-in ChatGPT
+assistant uses the subscription allowance for that turn and its document tools.
 
-Start WordCraft with `WORDCRAFT_OPENAI_API_KEY` in its environment (`OPENAI_API_KEY` also works).
-The key needs permission for audio transcription. The OpenAI Platform project pays for
-transcription separately from the assistant's ChatGPT sign-in. Allow microphone access in
-your operating system. Linux uses the default ALSA input through `arecord` from `alsa-utils`.
+To use OpenAI's paid transcription service, start WordCraft with `WORDCRAFT_OPENAI_API_KEY`
+or `OPENAI_API_KEY` in its environment. Open the **On-device** menu and choose
+**OpenAI API (paid)** for one recording. Choose **Finish** to send its audio to OpenAI.
+If local transcription fails, the recording stays
+in memory. You can retry it locally, choose the paid service and finish, or cancel to discard
+it. The next recording starts with on-device transcription selected.
+
+Allow microphone access in your operating system. Linux uses the default ALSA input through
+`arecord` from `alsa-utils`. The current Flatpak lacks microphone access.
 
 ## Memory
 

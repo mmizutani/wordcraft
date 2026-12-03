@@ -19,7 +19,7 @@ pub fn voice_configured() -> bool {
 
 /// Upload only the finished WAV. This blocks and must run off the UI thread.
 pub fn transcribe(wav: &[u8]) -> Result<String, String> {
-    let key = api_key().ok_or("Voice input requires an OpenAI Platform API key in WORDCRAFT_OPENAI_API_KEY or OPENAI_API_KEY.")?;
+    let key = api_key().ok_or("Paid OpenAI transcription requires a Platform API key in WORDCRAFT_OPENAI_API_KEY or OPENAI_API_KEY.")?;
     upload(URL, &key, wav)
 }
 
