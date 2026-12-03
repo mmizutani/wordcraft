@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use egui::accesskit::Role;
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use serde_json::json;
 use wordcraft_assist::acp::presets::{AgentPrefs, AgentSettings, SETTINGS_FILE};
@@ -40,7 +41,7 @@ fn button<'h>(h: &'h egui_kittest::Harness<'static, WordApp>, label: &'h str) ->
 
 /// Open the agent row that names `agent`.
 fn open(h: &mut egui_kittest::Harness<'static, WordApp>, agent: &str) {
-    h.get_by_label_contains(agent).click();
+    h.get(By::new().role(Role::DisclosureTriangle).label_contains(agent)).click();
     h.run_steps(3);
 }
 
