@@ -409,33 +409,41 @@ fn saving_before_apply_cannot_reopen_an_older_revision_of_the_same_cloud_documen
 
 #[test]
 fn late_cloud_open_resumes_after_the_save_changes_dialog_uses_a_local_picker() {
+    use craft::host::target::Os;
     use egui_kittest::kittest::{NodeT as _, Queryable};
 
-    let (mut app, requests, _, _) = app();
-    let files = Arc::new(ScriptedFiles::held().in_browser());
-    app = app.with_host(host(files.clone()));
-    list(&mut app, &requests, entry("other", 1));
-    app.run("ui.cloudOpen", json!({"id":"other"})).unwrap();
-    let (_, reply) = next(&requests);
-    edit(&mut app, "edited while opening");
-    reply.send(Ok(CloudResponse::Open { revision: 1, bytes: docx("cloud copy") })).unwrap();
-    app.settle_cloud();
-    assert!(app.closing.as_ref().is_some_and(|c| c.prompt.is_some()));
-    let mut ui = crate::test_harness::builder().build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        app,
-    );
-    crate::test_harness::frames(&mut ui, 4);
-    ui.query_all_by_label("Save").find(|node| !node.accesskit_node().is_hidden()).expect("the visible Save Changes button").click();
-    crate::test_harness::frames(&mut ui, 2);
-    files.answer(Picked::Downloaded("local.docx".into()));
-    ui.state_mut().settle_saves();
-    assert_eq!(ui.state().session.doc.plain_text(StoryRef::Body), "cloud copy");
-    assert!(ui.state().cloud.bound(ui.state().session.document_id()));
+    for (os, save) in [(Os::Mac, "Save"), (Os::Windows, "Yes"), (Os::Linux, "Yes")] {
+        let (mut app, requests, _, _) = app();
+        let files = Arc::new(ScriptedFiles::held().in_browser());
+        app = app.with_host(host(files.clone()));
+        list(&mut app, &requests, entry("other", 1));
+        app.run("ui.cloudOpen", json!({"id":"other"})).unwrap();
+        let (_, reply) = next(&requests);
+        edit(&mut app, "edited while opening");
+        reply.send(Ok(CloudResponse::Open { revision: 1, bytes: docx("cloud copy") })).unwrap();
+        app.settle_cloud();
+        assert!(app.closing.as_ref().is_some_and(|c| c.prompt.is_some()));
+        let mut ui = crate::test_harness::builder_with(move || {
+            let mut spec = crate::test_harness::install_spec();
+            spec.shell_info.os = os;
+            spec
+        })
+        .build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app,
+        );
+        crate::test_harness::frames(&mut ui, 4);
+        ui.query_all_by_label(save).find(|node| !node.accesskit_node().is_hidden()).expect("the visible Save Changes button").click();
+        crate::test_harness::frames(&mut ui, 2);
+        files.answer(Picked::Downloaded("local.docx".into()));
+        ui.state_mut().settle_saves();
+        assert_eq!(ui.state().session.doc.plain_text(StoryRef::Body), "cloud copy");
+        assert!(ui.state().cloud.bound(ui.state().session.document_id()));
+    }
 }
 
 #[test]
