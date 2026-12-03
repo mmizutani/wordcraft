@@ -12,6 +12,48 @@ static site in `wordcraft-web-<version>/`:
 
 There is no server-side code. Upload the folder's contents anywhere that serves static files.
 
+## Single HTML file
+
+From the repository root, run the exporter with Python 3.8 or newer, Trunk and the Rust
+`wasm32-unknown-unknown` target.
+
+```sh
+python3 packaging/web/export-html.py
+```
+
+Open `dist/single-html/index.html` in a modern browser or upload it as `index.html`. It embeds
+the editor, its compressed WebAssembly, generated JavaScript, styles, icon and licence notices.
+The editor can open, edit and save local files offline. Features that connect to a service, such
+as the hosted cloud document library, need their own deployment.
+The exporter builds for size by default using Cargo's `z` optimisation level and fat LTO.
+It uses the normal `CRAFT_FONTS_DIR` and `CRAFT_I18N_DIR` build inputs when set.
+
+To package an existing WordCraft Trunk build or unpacked release ZIP, pass the directory
+containing its `index.html` and companion assets. This path only needs Python. For a raw Trunk
+build made with `CRAFT_FONTS_DIR`, set the same variable when exporting so the font licences
+are included. The release ZIP already supplies them.
+
+```sh
+python3 packaging/web/export-html.py --from-dist dist/web -o dist/single-html/index.html
+```
+
+- **GitHub Pages.** The existing Pages workflow generates and deploys `/single-html/` automatically
+  alongside the regular editor when it lands on `main`. For another Pages site, point
+  `actions/upload-pages-artifact` at the output directory. The server only needs to serve `text/html`.
+  Enable normal HTML compression if available.
+  [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
+- **ChatGPT Sites.** Put `index.html` in the static output directory of your Site. Check the size
+  printed by the script against the 25 MiB static asset limit. The size-optimised build helps meet
+  this limit. If a build exceeds it, the [server-backed package](../../docs/fork/hosted-wordcraft.md)
+  can serve the compressed WASM separately.
+  [Static asset limits](https://developers.cloudflare.com/workers/platform/limits/#static-assets)
+- **Claude Artifacts and other sandboxed previews.** Check that the preview accepts the file size,
+  runs inline JavaScript and WebAssembly, and permits downloads if you need Save or Export.
+  Verify these in the target preview before sharing it. If you control a restrictive Content
+  Security Policy, allow the inline script and style by hash, WebAssembly compilation via
+  `wasm-unsafe-eval`, and `data:` for the icon.
+  [Claude Artifacts](https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them)
+
 ## Any path works
 
 All URLs in `index.html` are relative (`public_url = "./"` in `apps/wordcraft-web/Trunk.toml`),

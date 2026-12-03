@@ -86,6 +86,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/unpacked"
           unzip -q "$zip" -d "$RUNNER_TEMP/unpacked"
           mv "$RUNNER_TEMP/unpacked"/wordcraft-web-*/ "$RUNNER_TEMP/site"
+          python3 packaging/web/export-html.py --from-dist "$RUNNER_TEMP/site" \
+            -o "$RUNNER_TEMP/site/single-html/index.html"
           # Actions deploys run no Jekyll. upload-pages-artifact leaves out dotfiles, so
           # .htaccess (Apache only) isn't published; _headers is, and Pages ignores it.
           ls -la "$RUNNER_TEMP/site"

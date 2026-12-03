@@ -396,6 +396,8 @@ emerge --ask app-office/wordcraft-bin
 |---|---|---|
 | Static site | `wordcraft-web-<ver>.zip` | Runs in a modern browser; host it on any static server |
 
+To build an offline, single-file `index.html`, see the [web hosting guide](packaging/web/README.md#single-html-file).
+
 ## The Crafting Apps
 
 WordCraft is one of the **Crafting Apps**: free, open-source creative tools from the
