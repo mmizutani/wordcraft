@@ -30,6 +30,10 @@ fn gate(app: &WordApp, id: &str) -> (bool, Option<&'static str>) {
         None if id.starts_with("ui.zotero.") => (app.zotero.busy.is_none() && !cfg!(target_arch = "wasm32"), None),
         None if id == "ui.linkTextBox" => (command_enabled(app, "shape.link"), None),
         None if id == "ui.crop" => (crate::crop::can_toggle(app), None),
+        None if id == crate::local_assistant::REWRITE_COMMAND => (crate::local_assistant::rewrite_enabled(app), None),
+        None if matches!(id, crate::local_assistant::CONNECT_COMMAND | crate::local_assistant::DISCONNECT_COMMAND) => {
+            (crate::local_assistant::connection_enabled(app, id), None)
+        }
         None => (id.starts_with("ui."), None),
     }
 }

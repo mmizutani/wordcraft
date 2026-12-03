@@ -51,6 +51,7 @@ pub mod ink;
 pub mod keys;
 pub mod keytips;
 pub(crate) mod language_packs;
+pub mod local_assistant;
 mod local_time;
 pub mod md_source;
 pub mod mini_toolbar;

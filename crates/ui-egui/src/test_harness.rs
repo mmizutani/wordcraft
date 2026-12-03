@@ -39,6 +39,8 @@ pub(crate) fn builder_with<S>(spec: impl FnOnce() -> InstallSpec + 'static) -> H
     egui_kittest::Harness::builder().with_context_setup(move |ctx| {
         // A frame may draw a file name or language name in CJK on its first pass; a CI runner has no CJK font.
         cjk_stand_in(ctx);
+        // Search lists every command with its chord, which uses keyboard symbols a headless runner has no font for.
+        keys_stand_in(ctx);
         craft::ui::shell::embed::install(ctx, spec(), &crate::ui_fonts(Lang::EN)).expect("the craft runtime installs on a fresh test context");
     })
 }
@@ -97,6 +99,25 @@ pub(crate) fn cjk_stand_in(ctx: &egui::Context) {
     }
     ctx.add_glyph_rasterizer(egui::GlyphRasterizer::new("wordcraft::test_harness::cjk", |req| {
         let wanted = !req.cluster.is_empty() && req.cluster.chars().all(cjk);
+        wanted.then(|| egui::RasterizedGlyph {
+            bitmap: egui::GlyphBitmap {
+                image: egui::ColorImage::new([1, 1], vec![egui::Color32::WHITE]),
+                offset_px: egui::vec2(0.0, 0.0),
+                is_color: false,
+            },
+            advance_px: req.font_size_px.max(1.0),
+        })
+    }));
+}
+
+/// Draws a one-pixel stand-in for the keyboard symbols a chord shows (`⌘`, `⌥`, `⇧`, `⌃`, Return, the arrows). A
+/// headless runner has no system font carrying them, though the desktop platforms do.
+pub(crate) fn keys_stand_in(ctx: &egui::Context) {
+    fn key_symbol(c: char) -> bool {
+        matches!(u32::from(c), 0x2190..=0x21FF | 0x2300..=0x23FF)
+    }
+    ctx.add_glyph_rasterizer(egui::GlyphRasterizer::new("wordcraft::test_harness::keys", |req| {
+        let wanted = !req.cluster.is_empty() && req.cluster.chars().all(key_symbol);
         wanted.then(|| egui::RasterizedGlyph {
             bitmap: egui::GlyphBitmap {
                 image: egui::ColorImage::new([1, 1], vec![egui::Color32::WHITE]),

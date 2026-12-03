@@ -4,6 +4,8 @@
 pub struct Services {
     /// Hosted editor: private DOCX library and explicit cloud saves.
     pub cloud: Option<crate::cloud::CloudService>,
+    /// Local web editor: connection and selected-text rewrite through its loopback server.
+    pub local_assistant: Option<crate::local_assistant::Service>,
     /// Printing: the print job layer over the host's jobs (desktop printers, the browser's print
     /// dialog on the web).
     pub print: Option<craft::print::spool::Spool>,

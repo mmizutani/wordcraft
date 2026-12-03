@@ -9360,14 +9360,17 @@ name = "wordcraft-cli"
 version = "0.18.1"
 dependencies = [
  "craft-zip",
+ "getrandom 0.3.4",
  "image",
  "serde_json",
  "sys-locale",
  "wordcraft-assist",
+ "wordcraft-control-key",
  "wordcraft-doc",
  "wordcraft-engine",
  "wordcraft-fonts",
  "wordcraft-geom",
+ "wordcraft-http",
  "wordcraft-mcp",
  "wordcraft-render",
  "wordcraft-validate",
