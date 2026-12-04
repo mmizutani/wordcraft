@@ -30,6 +30,7 @@ mod local_web;
 mod models;
 mod sse;
 mod store;
+mod transcription;
 mod vault;
 
 pub use auth::{
@@ -39,6 +40,7 @@ pub use backend::{ChatGpt, MAX_ROUNDS, request_for_eval};
 pub use local_web::{LocalRewriteError, local_rewrite, valid_local_rewrite};
 pub use models::{Resolved, models, models_with, resolve};
 pub use store::{Account, CLIENT_FILE, CREDENTIALS_FILE, Kept, PLAINTEXT_FILE, account};
+pub use transcription::{transcribe, voice_configured};
 pub use vault::{fake_keychain, opening, use_system_keychain};
 
 use std::path::Path;

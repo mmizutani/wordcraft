@@ -53,6 +53,10 @@ unicode-properties = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "=5.19.0"
 
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "freebsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
+# Native microphone input (Apache-2.0); Linux uses installed arecord without an ALSA build dependency.
+cpal = "0.15.3"
+
 # Comment times in the user's own time zone (`local_time.rs`); the web app asks the browser.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Feature unification (build speed, #44): the dev-dependencies of `cargo test --workspace` turn on

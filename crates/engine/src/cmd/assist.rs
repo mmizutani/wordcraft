@@ -29,6 +29,8 @@
 //! Assistant pane's Continue with ChatGPT). They are the person's alone: the window refuses them
 //! from a script or an agent ([`AssistantStatus::chatgpt`] says where the sign-in stands), and
 //! they take no key, go on no ribbon or toolbar and run as no macro's step ([`person_only`]).
+//! Dictation's `assist.voice.*` actions use the same guard for microphone access, model setup
+//! and the choice of transcription backend.
 //!
 //! What the assistant remembers across conversations (#86) is a file only the person writes:
 //! `assist.memory` reads it, for the window's key holder, and `assist.memory.add`, `.edit`,
@@ -199,6 +201,26 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{} → WordCraft deletes your ChatGPT sign-in and asks ChatGPT to end it. Yours alone, as signing in is"#)
         .when(can_sign_out)
         .pure(),
+        CommandSpec::new("assist.voice.start", "Start Dictation", "Home › Assistant", |s, v| voice(s, v, "start"))
+            .params("{} → record microphone audio for the editable assistant prompt. Yours alone, as signing in to ChatGPT is")
+            .when(voice_here)
+            .pure(),
+        CommandSpec::new("assist.voice.finish", "Finish Dictation", "Home › Assistant", |s, v| voice(s, v, "finish"))
+            .params("{} → stop recording and transcribe using the selected dictation backend. Yours alone, as signing in to ChatGPT is")
+            .when(voice_here)
+            .pure(),
+        CommandSpec::new("assist.voice.cancel", "Cancel Dictation", "Home › Assistant", |s, v| voice(s, v, "cancel"))
+            .params("{} → discard the pending recording or transcript. Yours alone, as signing in to ChatGPT is")
+            .when(voice_here)
+            .pure(),
+        CommandSpec::new("assist.voice.install", "Set Up On-Device Dictation", "Home › Assistant", |s, v| voice(s, v, "install"))
+            .params("{} → download the model used to transcribe on this device. Yours alone, as signing in to ChatGPT is")
+            .when(voice_here)
+            .pure(),
+        CommandSpec::new("assist.voice.backend", "Dictation Backend", "Home › Assistant", |s, v| voice(s, v, "backend"))
+            .params(r#"{"backend": "local|openai"} → select on-device transcription or the paid OpenAI API. Yours alone, as signing in to ChatGPT is"#)
+            .when(voice_here)
+            .pure(),
         CommandSpec::new("assist.memory", "What the Assistant Remembers", "Home › Assistant", |s, _| {
             s.push_ui_request(json!({"assist": "memory"}));
             Ok(json!({}))
@@ -286,12 +308,31 @@ pub fn can_ask(s: &Session) -> Option<&'static str> {
 
 /// Whether command `id` is the person's alone, run from its own button (or Search), never by
 /// someone else's arrangement: signing in to ChatGPT or out of it (#19), and changing what the
-/// assistant remembers (#86), which a document could otherwise plant. It takes no key and goes
+/// assistant remembers (#86), which a document could otherwise plant, and microphone dictation.
+/// It takes no key and goes
 /// on no ribbon or Quick Access Toolbar (an agent could put it where the person presses or clicks
 /// for something else: [`crate::RibbonLayout`]), and the window refuses it as a macro's step
 /// (anyone may have written the macro) and addressed to another document.
 pub fn person_only(id: &str) -> bool {
-    id.starts_with("assist.chatgpt.") || id.starts_with("assist.memory.")
+    id.starts_with("assist.chatgpt.") || id.starts_with("assist.memory.") || id.starts_with("assist.voice.")
+}
+
+fn voice_here(s: &Session) -> Option<&'static str> {
+    in_window(s).or_else(|| s.assistant.desktop_only.then_some(NEEDS_DESKTOP))
+}
+
+fn voice(s: &mut Session, v: &Value, action: &str) -> CmdResult {
+    let mut request = json!({"assist": "voice", "action": action});
+    if action == "backend" {
+        let backend = v
+            .get("backend")
+            .and_then(Value::as_str)
+            .filter(|b| matches!(*b, "local" | "openai"))
+            .ok_or_else(|| CmdError::Params("`backend`: local or openai".into()))?;
+        request["backend"] = json!(backend);
+    }
+    s.push_ui_request(request);
+    Ok(json!({}))
 }
 
 /// The memory is the window's, on the desktop.

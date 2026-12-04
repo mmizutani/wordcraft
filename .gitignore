@@ -13,6 +13,7 @@ plan/
 !/.claude/pstack-models.md
 /target-*/
 /craft-fonts/
+/.env
 /.nightly-tools
 /.nightly-input
 /craft-i18n

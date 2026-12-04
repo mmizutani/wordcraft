@@ -133,6 +133,9 @@ The honest picture, area by area, is in [ROADMAP.md](ROADMAP.md), the
 
 ## Quick start
 
+Desktop builds require a C++ compiler, CMake and libclang for the on-device speech engine.
+On Debian or Ubuntu, install `build-essential cmake libclang-dev`.
+
 ```sh
 git clone https://github.com/storytold/wordcraft
 cd wordcraft

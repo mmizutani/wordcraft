@@ -572,7 +572,12 @@ fn prompt(app: &mut WordApp, ui: &mut Ui, t: &Tokens) {
     let enter = r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.is_none());
     let id = if drafting { "assist.draft" } else { "assist.ask" };
     let reading = crate::assist::sources_being_read(app);
-    let can_send = !busy && !reading && !app.assist.prompt.trim().is_empty() && crate::app::command_board::command_enabled(app, id);
+    crate::assist::voice::controls(app, ui, t.text_dim);
+    let can_send = !busy
+        && !reading
+        && !crate::assist::voice::active(app)
+        && !app.assist.prompt.trim().is_empty()
+        && crate::app::command_board::command_enabled(app, id);
     let menus = crate::assist::models::menus(app);
     ui.horizontal_wrapped(|ui| {
         let send_button = ui.add_enabled(can_send, egui::Button::new(if drafting { tl!("Write") } else { tl!("Send") }));

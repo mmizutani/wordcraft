@@ -179,9 +179,15 @@ fn handle_in(app: &mut WordApp, doc: u64, method: &str, p: &Value) -> Reply {
                 return err(format!("`{id}` works on the window: make the document active first (view.switchWindows {{\"id\": {doc}}})"));
             }
             // Signing in to ChatGPT or out of it (#19) and what the assistant remembers (#86) are
-            // the person's alone: addressed to a document it is an error, as through `WordApp::execute`, and nothing is queued.
+            // the person's alone, as is dictation: addressed to a document it is an error, as through `WordApp::execute`, and nothing is queued.
             if wordcraft_engine::cmd::assist::person_only(id) {
-                return err(if id.starts_with("assist.memory.") { crate::assist::memory::YOURS } else { crate::assist::chatgpt::YOURS });
+                return err(if id.starts_with("assist.memory.") {
+                    crate::assist::memory::YOURS
+                } else if id.starts_with("assist.voice.") {
+                    crate::assist::voice::YOURS
+                } else {
+                    crate::assist::chatgpt::YOURS
+                });
             }
             // The choice is the window's assistant's, not a document's: the window answers it, and
             // queued for a window showing this document it would report a change it hadn't made.

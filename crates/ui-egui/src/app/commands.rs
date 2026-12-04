@@ -553,12 +553,14 @@ impl WordApp {
         // The assistant's, from a command `execute` didn't run (it answers those itself): a step
         // of another command, such as a macro. Signing in to ChatGPT or out of it is never one:
         // anyone may have written the macro the person runs (#19). Nor is changing what the
-        // assistant remembers (#86), for the same reason.
+        // assistant remembers (#86) or controlling microphone dictation, for the same reason.
         if let Some(what) = req.get("assist") {
             let r = if what.as_str().is_some_and(|w| w.starts_with("chatgpt")) {
                 Err(crate::assist::chatgpt::YOURS.to_string())
             } else if what.as_str().is_some_and(|w| w.starts_with("memory.")) {
                 Err(crate::assist::memory::YOURS.to_string())
+            } else if what.as_str() == Some("voice") {
+                Err(crate::assist::voice::YOURS.to_string())
             } else {
                 crate::assist::handle(self, req)
             };
@@ -1411,6 +1413,9 @@ pub(crate) fn works_without_document(id: &str) -> bool {
             | "assist.chatgpt.signIn"
             | "assist.chatgpt.cancelSignIn"
             | "assist.chatgpt.signOut"
+            | "assist.voice.install"
+            | "assist.voice.backend"
+            | "assist.voice.cancel"
             | crate::local_assistant::CONNECT_COMMAND
             | crate::local_assistant::DISCONNECT_COMMAND
     ) || id.starts_with("help.")

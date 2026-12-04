@@ -51,6 +51,9 @@ pub(crate) mod chatgpt;
 mod edits;
 pub(crate) mod memory;
 pub(crate) mod models;
+pub(crate) mod voice;
+#[cfg(not(target_arch = "wasm32"))]
+mod voice_capture;
 
 /// Seconds between two askings of what is offered while the pane is open (a sign-in or an
 /// install done meanwhile shows up).
@@ -62,6 +65,7 @@ pub(crate) const FOCUS_FRAMES: u8 = 3;
 /// The window's assistant.
 #[derive(Default)]
 pub(crate) struct AssistState {
+    pub(crate) voice: voice::State,
     /// The selected-text action supplied by the local web server.
     pub(crate) local: crate::local_assistant::State,
     /// The conversation, once one started: kept when it ends, so the pane still shows it.
@@ -271,6 +275,7 @@ fn status(app: &WordApp) -> AssistantStatus {
 /// Every frame: take what came back, end a conversation whose shared document closed, ask
 /// again what is offered now and then, and tell the session what the assistant can do.
 pub(crate) fn tick(app: &mut WordApp) {
+    voice::tick(app);
     sync_unattended(app);
     let closed = app.assist.conversation.as_mut().is_some_and(|c| {
         c.assistant.poll();
@@ -422,6 +427,7 @@ pub(crate) fn handle(app: &mut WordApp, req: &Value) -> Result<Value, String> {
         "chatgptSignIn" => chatgpt::sign_in(app),
         "chatgptCancel" => chatgpt::cancel(app),
         "chatgptSignOut" => chatgpt::sign_out(app),
+        "voice" => voice::handle(app, req),
         "memory" => memory::read(app),
         what if what.starts_with("memory.") => memory::write(app, what, req),
         other => Err(format!("`{}`: not an assistant request", other.chars().take(40).collect::<String>())),
@@ -753,6 +759,7 @@ pub(crate) fn sync_unattended(app: &WordApp) {
 /// End the conversation there is, if any (its transcript stays for the pane, and a cut turn goes
 /// to its record).
 fn end(app: &mut WordApp) {
+    voice::cancel(app);
     cases::record::end(app);
     app.assist.cases.lesson_cards.clear();
 }
@@ -793,6 +800,7 @@ pub(crate) fn review(app: &mut WordApp) -> Result<Value, String> {
 }
 
 fn ask_inner(app: &mut WordApp, prompt: &str, role: Option<Role>, at_end: bool, review: bool) -> Result<Value, String> {
+    voice::cancel(app);
     if !app.has_document() {
         return Err("no document is open".into());
     }

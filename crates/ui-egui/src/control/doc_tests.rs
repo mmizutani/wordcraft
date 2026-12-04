@@ -129,7 +129,16 @@ fn closing_an_addressed_document_keeps_unsaved_work_unless_forced() {
 fn chatgpt_sign_in_addressed_to_another_document_is_an_error() {
     let mut a = app();
     let (first, second) = two_documents(&mut a);
-    for command in ["assist.chatgpt.signIn", "assist.chatgpt.cancelSignIn", "assist.chatgpt.signOut"] {
+    for command in [
+        "assist.chatgpt.signIn",
+        "assist.chatgpt.cancelSignIn",
+        "assist.chatgpt.signOut",
+        "assist.voice.start",
+        "assist.voice.finish",
+        "assist.voice.cancel",
+        "assist.voice.install",
+        "assist.voice.backend",
+    ] {
         let r = send(&mut a, "engine.execute", json!({"command": command, "doc": first}));
         assert_eq!(r["ok"], false, "{command}: {r}");
         assert!(r["error"].as_str().is_some_and(|e| e.contains("Only you")), "{command}: {r}");

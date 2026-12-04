@@ -18,6 +18,48 @@ fn requests(s: &mut Session) -> Vec<Value> {
     std::mem::take(&mut s.ui_requests).into_iter().filter(|r| r.get("assist").is_some()).collect()
 }
 
+#[test]
+fn dictation_commands_forward_only_validated_actions_to_the_window() {
+    let mut s = in_window();
+    for action in ["start", "finish", "cancel", "install"] {
+        let id = format!("assist.voice.{action}");
+        s.run(&id, &json!({})).unwrap();
+        assert_eq!(requests(&mut s), [json!({"assist": "voice", "action": action})]);
+    }
+    for backend in ["local", "openai"] {
+        s.run("assist.voice.backend", &json!({"backend": backend})).unwrap();
+        assert_eq!(requests(&mut s), [json!({"assist": "voice", "action": "backend", "backend": backend})]);
+    }
+    for bad in [json!({}), json!({"backend": null}), json!({"backend": "other"}), json!({"backend": 1})] {
+        assert!(matches!(s.run("assist.voice.backend", &bad), Err(CmdError::Params(_))), "{bad}");
+        assert!(requests(&mut s).is_empty());
+    }
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn dictation_commands_are_desktop_person_only_actions_without_custom_keys_or_toolbars() {
+    let reg = crate::cmd::registry();
+    let mut s = in_window();
+    for action in ["start", "finish", "cancel", "install", "backend"] {
+        let id = format!("assist.voice.{action}");
+        assert!(reg.get(&id).is_some(), "{id}");
+        assert!(super::person_only(&id), "{id}");
+        assert_eq!(Scope::of(&id), Some(Scope::App));
+        let error = s.run("tools.customizeKeyboard", &json!({"assign": {"command": id, "key": "F2"}})).unwrap_err();
+        assert!(error.to_string().contains("takes no key"), "{error}");
+        assert!(s.ribbon.qat_add(&reg, &id, None).unwrap_err().contains("only you run it"));
+        s.assistant.desktop_only = true;
+        let params = json!({"backend": "local"});
+        assert!(matches!(s.run(&id, &params), Err(CmdError::Disabled(_))), "{id}");
+        s.assistant.desktop_only = false;
+        s.assistant.window = false;
+        assert!(matches!(s.run(&id, &params), Err(CmdError::Disabled(_))), "{id}");
+        s.assistant.window = true;
+    }
+    assert!(requests(&mut s).is_empty());
+}
+
 fn disabled(r: Result<Value, CmdError>) -> String {
     match r {
         Err(CmdError::Disabled(why)) => why,
