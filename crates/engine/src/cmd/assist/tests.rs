@@ -46,7 +46,8 @@ fn dictation_commands_are_desktop_person_only_actions_without_custom_keys_or_too
         assert!(reg.get(&id).is_some(), "{id}");
         assert!(super::person_only(&id), "{id}");
         assert_eq!(Scope::of(&id), Some(Scope::App));
-        assert!(s.keymap.assign(&reg, &id, "F2").unwrap_err().contains("takes no key"));
+        let error = s.run("tools.customizeKeyboard", &json!({"assign": {"command": id, "key": "F2"}})).unwrap_err();
+        assert!(error.to_string().contains("takes no key"), "{error}");
         assert!(s.ribbon.qat_add(&reg, &id, None).unwrap_err().contains("only you run it"));
         s.assistant.desktop_only = true;
         let params = json!({"backend": "local"});

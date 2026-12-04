@@ -189,26 +189,15 @@ fn a_control_click_on_add_stores_nothing() {
     a.session.view.assistant_pane = true;
     a.assist.view = crate::assist::PaneView::Details;
     a.assist.memory.new = "Planted.".into();
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1600.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1600.0)).build_eframe(move |_| a);
     let frame = |h: &mut egui_kittest::Harness<'_, WordApp>| {
-        let ctx = h.ctx.clone();
-        let mut raw = std::mem::take(h.input_mut());
-        h.state_mut().raw_input_hook(&ctx, &mut raw);
-        *h.input_mut() = raw;
         h.step();
     };
     h.run_steps(4);
     let pos = h.get_by_label("Add").rect().center();
     let (req, _rx) = crate::control::ControlRequest::new("ui.click", json!({"x": pos.x, "y": pos.y}));
     let ctx = h.ctx.clone();
-    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), crate::control::Outcome::Done(_)));
+    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), craft::automation::control::Reply::AfterInput));
     for _ in 0..20 {
         frame(&mut h);
     }
@@ -232,14 +221,7 @@ fn poisoned(folder: &Folder) -> egui_kittest::Harness<'static, WordApp> {
     a.session.view.assistant_pane = true;
     a.run("assist.ask", json!({"prompt": "Summarize this"})).unwrap();
     settle(&mut a);
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_eframe(move |_| a);
     h.run_steps(4);
     h
 }
@@ -251,12 +233,8 @@ pub(crate) fn control_click(h: &mut egui_kittest::Harness<'_, WordApp>, label: &
     let pos = h.get_by_label(label).rect().center();
     let (req, _rx) = crate::control::ControlRequest::new("ui.click", json!({"x": pos.x, "y": pos.y}));
     let ctx = h.ctx.clone();
-    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), crate::control::Outcome::Done(_)));
+    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), craft::automation::control::Reply::AfterInput));
     for _ in 0..20 {
-        let ctx = h.ctx.clone();
-        let mut raw = std::mem::take(h.input_mut());
-        h.state_mut().raw_input_hook(&ctx, &mut raw);
-        *h.input_mut() = raw;
         h.step();
     }
 }
@@ -376,14 +354,7 @@ fn with_memory_off_no_card_shows() {
     a.run("assist.ask", json!({"prompt": "Go"})).unwrap();
     settle(&mut a);
     assert_eq!(a.conversation().unwrap().transcript().last_answer().as_deref(), Some("Done."));
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_eframe(move |_| a);
     h.run_steps(4);
     assert!(h.query_by_label("Keep").is_none());
 }
@@ -401,14 +372,7 @@ fn editing_one_of_two_cards_stays_open() {
         a.run("assist.ask", json!({"prompt": "Go"})).unwrap();
         settle(&mut a);
         a.assist.memory.editing_proposal = Some((editing, "Mine.".into()));
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            a,
-        );
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_eframe(move |_| a);
         h.run_steps(4);
         assert_eq!(h.state().assist.memory.editing_proposal, Some((editing, "Mine.".to_string())), "editing {editing}");
         assert!(h.query_by_label("Cancel").is_some(), "editing {editing}");
@@ -526,14 +490,7 @@ fn asking(folder: &Folder) -> egui_kittest::Harness<'static, WordApp> {
     .unwrap();
     let mut a = window(folder);
     a.session.view.assistant_pane = true;
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_eframe(move |_| a);
     h.run_steps(4);
     h
 }
@@ -594,14 +551,7 @@ fn a_chip_shows_in_the_answer_and_goes_to_details() {
     let folder = Folder::new();
     let mut a = marked_turn(&folder, true);
     a.session.view.assistant_pane = true;
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_eframe(move |_| a);
     h.run_steps(4);
     assert!(h.query_by_label_contains("[[used").is_none());
     h.get_by_label("M1").click();
@@ -620,14 +570,7 @@ fn the_options_page_says_where_the_list_went() {
     Memory::update(&folder.0, |m| m.add("Use digits.", "2026-11-09T10:00:00Z")).unwrap();
     let mut a = window(&folder);
     a.run("file.options", json!({"pane": "assistant"})).unwrap();
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1600.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1600.0)).build_eframe(move |_| a);
     h.run_steps(4);
     assert!(h.query_by_label_contains("under Details › Memory").is_some());
     assert!(h.query_by_label("Use digits.").is_none());
@@ -645,14 +588,7 @@ fn a_chip_the_turn_didn_t_send_doesn_t_show() {
     a.session.view.assistant_pane = true;
     a.run("assist.ask", json!({"prompt": "Hello"})).unwrap();
     settle(&mut a);
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_eframe(move |_| a);
     h.run_steps(4);
     assert!(h.query_by_label_contains("two.").is_some(), "the answer shows");
     assert!(h.query_by_label("M1").is_none());
@@ -673,14 +609,7 @@ fn an_older_chip_keeps_the_words_its_turn_sent() {
     a.run("assist.memory.edit", json!({"id": "m1", "text": "Spell out numbers."})).unwrap();
     a.run("assist.ask", json!({"prompt": "Two"})).unwrap();
     settle(&mut a);
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1200.0)).build_eframe(move |_| a);
     h.run_steps(4);
     h.get_all_by_label("M1").next().unwrap().hover();
     h.run_steps(60);
@@ -699,14 +628,7 @@ fn with_no_document_open_the_options_page_has_the_list() {
     assert!(a.start_screen());
     assert!(!a.has_document());
     a.run("file.options", json!({"pane": "assistant"})).unwrap();
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1600.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1600.0)).build_eframe(move |_| a);
     h.run_steps(4);
     assert!(h.query_by_label_contains("under Details › Memory").is_none());
     h.get_by_label("Give the assistant what you kept").click();

@@ -11,8 +11,9 @@ use wordcraft_engine::room::Role;
 use super::assistant::{Mark, wrapped};
 use super::{Tokens, WordApp, semibold};
 use crate::assist::role_label;
-use crate::file_dialogs::{AfterPick, FileDialogRequest};
+use crate::file_dialogs::AfterPick;
 use crate::i18n::fmt;
+use craft::host::PickRequest;
 
 /// Details, in `height` points.
 pub(super) fn details(app: &mut WordApp, ui: &mut Ui, t: &Tokens, height: f32) {
@@ -137,7 +138,7 @@ fn attached(app: &mut WordApp, ui: &mut Ui, t: &Tokens) {
     let documents: Vec<_> = app.session.documents().into_iter().filter(|d| d.id != active).collect();
     if ui.small_button(tl!("A file…")).clicked() && !app.input_from_control(ui.ctx()) {
         app.assist.add_open = false;
-        let _ = app.ask_file(FileDialogRequest::Open { purpose: "document".into() }, AfterPick::AssistantSource { document: active });
+        let _ = app.ask_file(PickRequest::open("document"), AfterPick::AssistantSource { document: active });
     }
     for document in documents {
         if ui.small_button(&document.title).clicked() && !app.input_from_control(ui.ctx()) {
@@ -281,7 +282,7 @@ fn output_row(app: &mut WordApp, ui: &mut Ui, t: &Tokens, row: &OutputRow) {
                 show(app, range, row.kind != OutputKind::Comment);
             }
             if open && row.kind != OutputKind::Comment {
-                let can = crate::widgets::enabled(app, "review.accept");
+                let can = crate::app::command_board::command_enabled(app, "review.accept");
                 for (label, id) in [("Accept", "review.accept"), ("Reject", "review.reject")] {
                     let button = ui.add_enabled(can, egui::Button::new(RichText::new(tl!(label)).small()));
                     // The assistant's change alone, though someone else's overlaps it.

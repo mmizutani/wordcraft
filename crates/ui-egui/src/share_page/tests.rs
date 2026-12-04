@@ -19,14 +19,7 @@ fn window(lobby: &Lobby) -> WordApp {
 
 /// The window on File › Share, drawn.
 fn harness(a: WordApp) -> egui_kittest::Harness<'static, WordApp> {
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1100.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1100.0)).build_eframe(move |_| a);
     h.state_mut().run("file.share", json!({})).unwrap();
     h.run_steps(4);
     h
@@ -170,21 +163,14 @@ fn share_opens_the_share_page() {
     assert!(a.ui.backstage);
     assert_eq!(a.ui.backstage_page, "share");
     a.run("ui.backstage", json!({"value": false})).unwrap();
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(move |_| a);
     h.run_steps(3);
     h.get_by_role_and_label(A11y::Button, "Share").click();
     h.run_steps(2);
     assert!(h.state().ui.backstage);
     assert_eq!(h.state().ui.backstage_page, "share");
     // Its keytip: Alt, F, Z.
-    assert_eq!(crate::backstage::keytip_page("Z"), Some("share"));
+    assert!(crate::backstage::KEYTIPS.contains(&("share", "Z")));
 }
 
 /// The room's commands run through `engine.execute` as well as the control channel's methods:

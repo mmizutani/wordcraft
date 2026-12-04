@@ -13,21 +13,9 @@
 
 use egui::{Align, Align2, InnerResponse, Layout, Rect, Ui, UiBuilder, pos2};
 
-use craft_ui::direction::{self, Direction};
-
-fn dir(rtl: bool) -> Direction {
-    if rtl { Direction::Rtl } else { Direction::Ltr }
-}
-
-/// Install the interface direction on `ctx` when the language's has changed: the shared
-/// `craft_ui::direction` state, and egui's own chrome (check boxes and radio buttons with the mark
-/// at the reading start, submenus, scroll bars, title bars, the font combo) through
-/// `Style::right_to_left`.
+/// Keep the remaining fork panes aligned with the runtime's interface direction.
 pub fn sync(ctx: &egui::Context) {
-    let want = dir(on());
-    if direction::HasDirection::direction(ctx) != want {
-        direction::apply(ctx, want);
-    }
+    ctx.all_styles_mut(|style| style.right_to_left = on());
 }
 
 /// Is the interface language written right to left?
@@ -83,8 +71,7 @@ pub fn row_layout(ui: &Ui, align: Align) -> Layout {
 
 /// The x coordinate `inset` points in from the leading edge of `rect` (left, or right when `rtl`).
 pub fn lead_x(rtl: bool, rect: Rect, inset: f32) -> f32 {
-    let d = dir(rtl);
-    direction::start_x(&d, rect) + direction::forward(&d) * inset
+    if rtl { rect.right() - inset } else { rect.left() + inset }
 }
 
 /// The x coordinate `inset` points in from the trailing edge of `rect`.
@@ -94,12 +81,12 @@ pub fn trail_x(rtl: bool, rect: Rect, inset: f32) -> f32 {
 
 /// Text anchored at its leading edge and vertically centred: left-centre, or right-centre when `rtl`.
 pub fn lead_center(rtl: bool) -> Align2 {
-    direction::align2(&dir(rtl), Align2::LEFT_CENTER)
+    if rtl { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER }
 }
 
 /// Text anchored at its leading edge and top.
 pub fn lead_top(rtl: bool) -> Align2 {
-    direction::align2(&dir(rtl), Align2::LEFT_TOP)
+    if rtl { Align2::RIGHT_TOP } else { Align2::LEFT_TOP }
 }
 
 /// Where to put something `width` wide so that it starts `inset` in from the leading edge of
@@ -115,12 +102,12 @@ pub fn lead_corner(rtl: bool, rect: Rect) -> egui::Pos2 {
 
 /// A side panel on the side reading starts from (left; right in a right-to-left interface).
 pub fn start_panel(id: &'static str) -> egui::Panel {
-    direction::start_panel(&dir(on()), id)
+    if on() { egui::Panel::right(id) } else { egui::Panel::left(id) }
 }
 
 /// A side panel on the side reading ends on (right; left in a right-to-left interface).
 pub fn end_panel(id: &'static str) -> egui::Panel {
-    direction::end_panel(&dir(on()), id)
+    if on() { egui::Panel::left(id) } else { egui::Panel::right(id) }
 }
 
 /// `egui::Popup::menu`, with its items aligned to the side reading starts from.
@@ -353,7 +340,7 @@ impl Cells<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::{Lang, fixture_lang, set_current};
+    use crate::i18n::{Lang, apply_language, fixture_lang};
 
     /// Where a two-cell row puts its label and its field, as the centres of their rectangles.
     fn row_centres() -> (f32, f32) {
@@ -381,12 +368,12 @@ mod tests {
     /// right-to-left interface the label is at the right and the field to its left.
     #[test]
     fn a_form_row_puts_the_label_at_the_reading_start() {
-        set_current(Lang::EN);
+        apply_language(Lang::EN);
         let (label, field) = row_centres();
         assert!(label < field, "left to right: label {label}, field {field}");
-        set_current(fixture_lang("ar", "\tHome\tالرئيسية\n"));
+        apply_language(fixture_lang("ar", "\tHome\tالرئيسية\n"));
         let (label, field) = row_centres();
-        set_current(Lang::EN);
+        apply_language(Lang::EN);
         assert!(label > field, "right to left: label {label}, field {field}");
     }
 }

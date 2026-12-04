@@ -473,7 +473,7 @@ impl Builder {
             (Kind::Quote, None) => Block::Quote(self.spans_of(p, false)),
             (Kind::Normal, None) => Block::Para(self.spans_of(p, false)),
         };
-        if p.list.is_none() {
+        if p.list.is_none() && p.item.is_none() {
             self.numbers.clear();
         }
         self.push(block);

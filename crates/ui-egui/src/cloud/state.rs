@@ -7,7 +7,8 @@ pub(crate) use view::{show_library, show_save, show_status, show_waiting_navigat
 use serde_json::{Value, json};
 use wordcraft_engine::{Password, Session};
 
-use crate::{SaveInFlight, WordApp, async_saves, dialogs::Dialog, panes};
+use crate::{SaveInFlight, WordApp, panes};
+use craft::host::PickRequest;
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const CLOUD_CREATE_FORMAT: &str = "Save to Cloud supports new documents and local DOCX files.";
@@ -133,9 +134,9 @@ impl State {
 impl WordApp {
     pub(crate) fn cancel_cloud_navigation(&mut self) {
         self.cloud.opening = None;
-        self.cloud.held = None;
+        let held = self.cloud.held.take().is_some();
         // The picker still reports its write; only its obsolete cloud navigation is canceled.
-        let _ = self.awaiting_save.take_if(|wait| matches!(wait.then.as_str(), "ui.cloudOpen" | "ui.cloudApply"));
+        self.cancel_cloud_close(held);
     }
 
     pub(crate) fn cloud_command(&mut self, id: &str, params: &Value) -> Option<Result<Value, String>> {
@@ -198,7 +199,10 @@ impl WordApp {
     }
 
     fn cloud_save_prompt(&mut self, then: String, params: Value, document: u64, message: String) {
-        self.dialog = Some(Dialog::SaveChanges { name: self.prompt_name(), then, params, document, message });
+        if self.closing.is_none() {
+            let _ = self.begin_closing(craft::quit::CloseScope::Close, vec![document], then, params);
+        }
+        self.prompt_again(message);
     }
 
     pub(crate) fn cloud_save(&mut self, name: Option<&str>, params: &Value) -> Result<Value, String> {
@@ -269,15 +273,15 @@ impl WordApp {
     }
 
     fn cloud_download(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        let download = self.services.download.as_ref().ok_or_else(|| tl!("Downloads are unavailable here.").to_owned())?;
-        let saves = self.services.async_saves.as_ref();
-        if let Some(saves) = saves {
-            let _ = saves.take_started();
-        }
-        download(name, bytes)?;
-        if let Some(ticket) = saves.and_then(async_saves::AsyncSaves::take_started) {
-            self.saves_in_flight.push(SaveInFlight { ticket, name: name.into(), document: self.session.document_id(), marked_saved: false });
-        }
+        let ticket = self.host.files().save(PickRequest::save("document").file_name(name).save_as(false), bytes.to_vec());
+        self.saves_in_flight.push(SaveInFlight {
+            ticket,
+            name: name.into(),
+            document: self.session.document_id(),
+            marked_saved: false,
+            rev: self.session.rev(),
+            undo_stamp: None,
+        });
         Ok(())
     }
 
@@ -403,13 +407,7 @@ impl WordApp {
                 if password.is_some() || !asks {
                     return Err(error);
                 }
-                self.dialog = Some(Dialog::Password {
-                    name,
-                    then: "ui.cloudApply".to_string(),
-                    params: json!({"cloud": true}),
-                    password: Default::default(),
-                    message: String::new(),
-                });
+                let _ = crate::dialogs::open(self, "password", &json!({"name": name, "then": "ui.cloudApply", "params": {"cloud": true}}));
                 return Ok(json!({"pending": "password"}));
             }
             Err(error) => return Err(error),
@@ -444,7 +442,7 @@ impl WordApp {
         self.sync_document();
         self.recovery_seen = true;
         self.ui.backstage = false;
-        self.canvas.want_focus = true;
+        self.canvas.focus_page_after_pass();
         Ok(json!({"opened": true}))
     }
 
@@ -573,7 +571,7 @@ impl WordApp {
                             opening.save_pending = false;
                             opening.confirmed = true;
                         }
-                        if let Err(error) = self.execute_held_back(&held.then, held.params) {
+                        if let Err(error) = self.continue_after_save(Some(Ok(json!({"saved": true}))), true) {
                             self.status(error);
                         }
                     } else {

@@ -42,8 +42,9 @@
 //! shows their caret, selection and name (#32); the next line naming the same agent runs more
 //! commands in the same copy.
 
+use craft::automation::control::{ControlChannel, ControlRequest};
 use wordcraft_engine::Session;
-use wordcraft_ui_egui::{ControlRequest, Services, WordApp};
+use wordcraft_ui_egui::{Services, WordApp};
 
 static READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -81,7 +82,7 @@ fn main() -> Result<(), String> {
     // `{"settingsDir": "/abs/dir"}`: the settings folder, where File › Options › Assistant keeps
     // the agents' settings (#24); none otherwise, as in tests.
     let settings_dir = lines.iter().find_map(|l| l.get("settingsDir").and_then(|v| v.as_str())).map(std::path::PathBuf::from);
-    let mut app = WordApp::new(Session::new(doc), Services { settings_dir, ..Services::default() }).with_control(rx);
+    let mut app = WordApp::new(Session::new(doc), Services { settings_dir, ..Services::default() }).with_control(ControlChannel::new(rx));
     // `{"room": addr}`: a lobby for the shared document, where `{"join": …}` lines join it; the
     // lobby is there without it too, for `{"agent": …}` lines.
     let lobby = wordcraft_engine::room::Lobby::default();
@@ -92,7 +93,6 @@ fn main() -> Result<(), String> {
     // The participants' copies, kept in the room till the script ends.
     let mut copies = Vec::new();
     let mut agents: Vec<(String, wordcraft_engine::room::Replica)> = Vec::new();
-    app.integrated_titlebar = true;
     if lines.first().is_some_and(|l| l.get("startScreen").is_some()) {
         app.start_screen();
     }
@@ -112,6 +112,16 @@ fn main() -> Result<(), String> {
             app,
         );
     harness.input_mut().max_texture_side = Some(8192);
+    // PLAN(app-hub): craft-ui `testing` feature and craft-automation in dev-dependencies
+    // PLAN(shell-w11): assumed `wordcraft_ui_egui::ui_fonts` and `i18n::Lang::EN`
+    if let Err(error) = craft::ui::shell::embed::install(
+        &harness.ctx,
+        craft::ui::testing::install_spec(),
+        &wordcraft_ui_egui::ui_fonts(wordcraft_ui_egui::i18n::Lang::EN),
+    ) {
+        eprintln!("installing the UI runtime failed: {error:?}");
+        std::process::exit(1);
+    }
     READY.store(true, std::sync::atomic::Ordering::Relaxed);
     step_n(&mut harness, 6);
     for l in lines {
@@ -271,12 +281,10 @@ fn scripted_assistant(turns: &[serde_json::Value]) -> Result<wordcraft_assist::F
     })
 }
 
-/// Applies the harness's pending raw input and advances one UI frame.
+/// Hands the app's frame input to the runtime and advances one UI frame.
 fn step(harness: &mut egui_kittest::Harness<'_, WordApp>) {
-    let mut raw = std::mem::take(harness.input_mut());
     let ctx = harness.ctx.clone();
-    harness.state_mut().raw_input_hook(&ctx, &mut raw);
-    *harness.input_mut() = raw;
+    craft::ui::shell::embed::before_input(&ctx, |out| harness.state_mut().frame_input(out));
     harness.step();
 }
 

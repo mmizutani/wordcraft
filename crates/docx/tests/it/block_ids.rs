@@ -209,3 +209,23 @@ fn a_comment_paragraph_keeps_its_id_in_its_story() {
     });
     assert_eq!(found, Some(comment_id));
 }
+
+#[test]
+fn block_ids_of_notes_follow_their_references() {
+    use wordcraft_doc::InlineObject;
+    use wordcraft_doc::para::NoteKind;
+
+    let mut doc = Document::new();
+    let second = doc.add_part(PartKind::Footnote, vec![para("Second footnote")]);
+    let first = doc.add_part(PartKind::Footnote, vec![para("First footnote")]);
+    let end = doc.add_part(PartKind::Endnote, vec![para("An endnote")]);
+    let mut body = Paragraph::with_text("Notes", Default::default());
+    for (kind, id) in [(NoteKind::Footnote, first), (NoteKind::Endnote, end), (NoteKind::Footnote, second)] {
+        body.insert_object(body.text.len(), InlineObject::NoteRef { kind, id, custom: String::new() }, &Default::default()).unwrap();
+    }
+    doc.body = vec![Arc::new(Block::Para(body))];
+    doc.ensure_block_ids(None);
+    let written = wordcraft_docx::write(&doc).unwrap();
+    let read = wordcraft_docx::read(&written).unwrap();
+    assert_eq!(ids_by_text(&read), ids_by_text(&doc));
+}

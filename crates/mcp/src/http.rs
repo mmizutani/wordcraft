@@ -15,6 +15,7 @@
 //! 405.
 
 use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::net::{SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
@@ -220,6 +221,7 @@ impl Endpoint {
     }
 
     /// An endpoint whose keys reach the app's room port at `connect` (File › Share's line).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn connecting(options: Options, connect: &str) -> Self {
         let addr = connect.to_string();
         Self::new(
@@ -537,6 +539,7 @@ pub fn loopback_hosts(port: u16, extra: &[String]) -> Vec<String> {
 
 /// Serve `endpoint` on `listener`, which must be on a loopback address: TLS and reaching it
 /// from elsewhere are a tunnel's or the relay's job, never plain HTTP off this computer.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn serve(listener: TcpListener, endpoint: Arc<Endpoint>) -> std::io::Result<()> {
     let addr: SocketAddr = listener.local_addr()?;
     if !addr.ip().is_loopback() {

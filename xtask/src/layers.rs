@@ -36,10 +36,10 @@ pub const TABLE: &[(&str, Class)] = &[
     ("geom", Class::Layer(0)),
     ("control-key", Class::Standalone),
     ("http", Class::Standalone),
+    ("validate", Class::Standalone),
     ("doc", Class::Layer(1)),
     ("relay", Class::Layer(1)),
     ("fonts", Class::Layer(1)),
-    ("metafile", Class::Layer(1)),
     ("layout", Class::Layer(2)),
     ("docx", Class::Layer(2)),
     ("docbin", Class::Layer(2)),
@@ -62,10 +62,8 @@ pub const TABLE: &[(&str, Class)] = &[
 /// Explicit orderings *within* a layer (earlier may be used by later).
 /// The L0 foundation is a small chain: `raster` builds on `color` and
 /// `geom`, which the §3 diagram draws on one line. The GPU backend (`gpu`)
-/// reuses the CPU reference (`compose`) for LUTs and parity tests. The
-/// built-in assistant (`assist`) calls the MCP server's tools (`mcp`), so the
-/// model in the app and agents outside it share one tool list.
-pub const INTRA_LAYER_ORDER: &[&[&str]] = &[&["doc", "fonts"], &["mcp", "assist"]];
+/// The assistant uses the MCP tools, and the formats crate uses the DOCX model bridge.
+pub const INTRA_LAYER_ORDER: &[&[&str]] = &[&["doc", "fonts"], &["docx", "formats"], &["mcp", "assist"]];
 
 fn intra_layer_allowed(from: &str, to: &str) -> bool {
     let (from, to) = (short_name(from), short_name(to));

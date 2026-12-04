@@ -176,9 +176,16 @@ fn a_scripts_reject_is_no_decided_record() {
     a.execute("review.rejectAll", json!({"author": OTHER_SIDE})).unwrap();
     other_sides_insertion(&mut a, " Supplier may also raise fees later.");
     // The control channel's click: the window's own command path, with the input not the person's.
-    a.synthetic_pending = true;
-    a.run("review.rejectAll", json!({"author": OTHER_SIDE})).unwrap();
-    a.synthetic_pending = false;
+    let ctx = crate::test_harness::context();
+    a.ctx = Some(ctx.clone());
+    let host = craft::ui::runtime::windows::WindowHost::of(&ctx);
+    host.inject_key(egui::ViewportId::ROOT, craft::keymap::Key::F24, Default::default(), false);
+    craft::ui::shell::embed::before_input(&ctx, |out| a.frame_input(out));
+    ctx.run_ui(egui::RawInput::default(), |_| {
+        assert!(host.injected_pass());
+        a.run("review.rejectAll", json!({"author": OTHER_SIDE})).unwrap();
+    })
+    .drop_without_applying_deltas();
     std::thread::sleep(std::time::Duration::from_millis(50));
     assert!(!records(&folder, &c.a).iter().any(|r| matches!(r, Record::Decided { .. })));
 }
@@ -242,7 +249,7 @@ fn delete_the_record_removes_it_and_deleting_the_case_runs_off_the_frame() {
     a.bind_case(Some(c.a.clone()));
     ask(&mut a, Fake::new().then(vec![Step::Say("Noted.".into())]), "Read it");
     settle(&mut a);
-    frames_until(&mut a, "a line", |_| !records(&folder, &c.a).is_empty());
+    frames_until(&mut a, "the turn line", |_| records(&folder, &c.a).iter().any(|r| matches!(r, Record::Turn { .. })));
     let shelf = Shelf::at(&folder.0);
     assert_eq!(wordcraft_assist::cases::search_log(&shelf, &c.a, "Read it", 10).unwrap().hits.len(), 1);
     a.run("assist.memory.case.recordDelete", json!({})).unwrap();

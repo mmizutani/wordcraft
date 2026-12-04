@@ -18,20 +18,16 @@ fn window(text: &str) -> WordApp {
 }
 
 #[test]
-fn dictation_backend_changes_require_the_persons_own_command() {
+fn dictation_backend_changes_refuse_scripts_and_macros() {
     let mut app = window("Contract");
     super::tick(&mut app);
     let params = json!({"backend": "openai"});
     let error = app.execute("assist.voice.backend", params.clone()).unwrap_err();
     assert!(error.contains("Only you"), "{error}");
-    app.synthetic_pending = true;
-    let error = app.run("assist.voice.backend", params.clone()).unwrap_err();
-    assert!(error.contains("Only you"), "{error}");
-    app.synthetic_pending = false;
     app.execute("tools.macros", json!({"define": {"name": "Change dictation", "steps": [{"command": "assist.voice.backend", "params": params}]}}))
         .unwrap();
     app.run("tools.macros", json!({"run": "Change dictation"})).unwrap();
-    assert!(app.status_msg.as_ref().is_some_and(|(error, _)| error.contains("Only you")), "{:?}", app.status_msg);
+    assert!(app.status_message().is_some_and(|message| message.text.as_str().contains("Only you")));
     assert!(!super::voice::active(&app));
     assert!(app.session.ui_requests.is_empty());
 }
@@ -249,19 +245,12 @@ fn the_pane_sends_a_prompt_and_accepts_the_assistant_s_changes() {
     let mut app = window("one two three");
     app.assist_with(Box::new(Fake::new().then(rewrite_two())));
     // Wide enough for the whole Home tab.
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(2560.0, 900.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        app,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(2560.0, 900.0)).build_eframe(move |_| app);
     h.run_steps(4);
     // Home › Assistant opens the pane, and its prompt box has the keyboard, though the click on
     // the ribbon hands it back to the page.
     h.state_mut().run("assist.pane", json!({})).unwrap();
-    h.state_mut().canvas.want_focus = true;
+    h.state_mut().canvas.focus_pending = true;
     h.run_steps(4);
     assert!(h.state().session.view.assistant_pane);
     assert!(h.query_by_label("Accept all").is_none(), "nothing to accept before a conversation");
@@ -478,17 +467,10 @@ fn draft_from_the_pane_writes_what_the_box_says() {
     let mut app = window("Rent is the obvious reason.");
     app.execute("caret.docEnd", json!({})).unwrap();
     app.assist_with(Box::new(Fake::new().then(vec![Step::tool("type_text", json!({"text": " People stay."}))])));
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(2560.0, 900.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        app,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(2560.0, 900.0)).build_eframe(move |_| app);
     h.run_steps(4);
     super::start_draft(h.state_mut());
-    h.state_mut().canvas.want_focus = true;
+    h.state_mut().canvas.focus_pending = true;
     h.run_steps(4);
     assert!(h.state().assist.draft && h.state().session.view.assistant_pane);
     h.input_mut().events.push(egui::Event::Text("why people stay".into()));
@@ -523,14 +505,7 @@ fn another_document_keeps_the_conversation_until_sharing_is_explicitly_switched(
     assert!(!a.assist.conversation.as_ref().unwrap().assistant.has_ended());
     assert!(a.assist.next.is_some(), "a refused prompt keeps the next backend");
     a.session.view.assistant_pane = true;
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(move |_| a);
     h.run_steps(3);
     h.get_by_label("Use this document").click();
     h.run_steps(3);
@@ -565,19 +540,8 @@ fn control_clicks_cannot_answer_an_assistant_permission() {
     a.execute("assist.pane", json!({"value": true})).unwrap();
     // The person's prompt: a program's turn wouldn't ask anyone.
     a.run("assist.ask", json!({"prompt": "Ask permission"})).unwrap();
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        a,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(move |_| a);
     let frame = |h: &mut egui_kittest::Harness<'_, WordApp>| {
-        let ctx = h.ctx.clone();
-        let mut raw = std::mem::take(h.input_mut());
-        h.state_mut().raw_input_hook(&ctx, &mut raw);
-        *h.input_mut() = raw;
         h.step();
     };
     for _ in 0..4000 {
@@ -591,7 +555,7 @@ fn control_clicks_cannot_answer_an_assistant_permission() {
     let pos = h.get_by_label("Allow once").rect().center();
     let (req, _rx) = crate::control::ControlRequest::new("ui.click", json!({"x": pos.x, "y": pos.y}));
     let ctx = h.ctx.clone();
-    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), crate::control::Outcome::Done(_)));
+    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), craft::automation::control::Reply::AfterInput));
     for _ in 0..20 {
         frame(&mut h);
     }
@@ -611,14 +575,7 @@ fn control_clicks_cannot_answer_an_assistant_permission() {
 /// The window in a harness wide enough for the whole Home tab, after a few frames.
 #[cfg(not(target_arch = "wasm32"))]
 fn harness(app: WordApp) -> egui_kittest::Harness<'static, WordApp> {
-    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(2560.0, 900.0)).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        app,
-    );
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(2560.0, 900.0)).build_eframe(move |_| app);
     h.run_steps(4);
     h
 }
@@ -1143,16 +1100,12 @@ fn a_faked_click_starts_a_program_s_turn() {
     a.assist.prompt = "Go".into();
     let mut h = harness(a);
     let frame = |h: &mut egui_kittest::Harness<'_, WordApp>| {
-        let ctx = h.ctx.clone();
-        let mut raw = std::mem::take(h.input_mut());
-        h.state_mut().raw_input_hook(&ctx, &mut raw);
-        *h.input_mut() = raw;
         h.step();
     };
     let pos = h.get_by_label("Send").rect().center();
     let (req, _rx) = crate::control::ControlRequest::new("ui.click", json!({"x": pos.x, "y": pos.y}));
     let ctx = h.ctx.clone();
-    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), crate::control::Outcome::Done(_)));
+    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), craft::automation::control::Reply::AfterInput));
     for _ in 0..4000 {
         frame(&mut h);
         let a = h.state();
@@ -1518,7 +1471,7 @@ fn the_window_never_waits_for_its_assistants() {
     other.ask("Count on", None).unwrap();
     // The page has the keyboard, the caret at the start.
     h.state_mut().execute("caret.docStart", json!({})).unwrap();
-    h.state_mut().canvas.want_focus = true;
+    h.state_mut().canvas.focus_pending = true;
     h.run_steps(2);
 
     let mut keys = "Zero, ".chars().peekable();
@@ -1650,10 +1603,6 @@ fn a_link_in_an_answer_says_where_it_goes_and_opens_only_on_the_person_s_click()
 
     // What the window asked to open, as its frames go.
     let frame = |h: &mut egui_kittest::Harness<'_, WordApp>| {
-        let ctx = h.ctx.clone();
-        let mut raw = std::mem::take(h.input_mut());
-        h.state_mut().raw_input_hook(&ctx, &mut raw);
-        *h.input_mut() = raw;
         h.step();
         h.output()
             .platform_output
@@ -1664,7 +1613,7 @@ fn a_link_in_an_answer_says_where_it_goes_and_opens_only_on_the_person_s_click()
     let pos = h.get_by_role_and_label(egui::accesskit::Role::Link, "the bank").rect().center();
     let (req, _rx) = crate::control::ControlRequest::new("ui.click", json!({"x": pos.x, "y": pos.y}));
     let ctx = h.ctx.clone();
-    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), crate::control::Outcome::Done(_)));
+    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), craft::automation::control::Reply::AfterInput));
     assert!(!(0..20).any(|_| frame(&mut h)), "a click the control channel made opens nothing");
     assert!(h.state().assist.notice.as_deref().is_some_and(|n| n.contains("Only you")), "{:?}", h.state().assist.notice);
 
@@ -2158,23 +2107,20 @@ fn adding_a_source_takes_the_person_s_click() {
     use egui_kittest::kittest::Queryable;
     let (dir, path) = source_file("picked.txt", "words");
     let mut app = window("one two three");
-    let picked = path.to_string_lossy().into_owned();
-    app.services.pick_open = Some(Box::new(move |_| Some(picked.clone())));
+    let files = std::sync::Arc::new(craft::host::ScriptedFiles::answering([craft::host::Picked::Paths(vec![path.clone()])]));
+    let host = craft::host::Host::builder(crate::APP).files(files).build();
+    app = app.with_host(std::sync::Arc::new(host));
     let mut h = harness(app);
     h.state_mut().assist.view = crate::assist::PaneView::Details;
     h.state_mut().run("assist.pane", json!({"value": true})).unwrap();
     h.run_steps(3);
     let frame = |h: &mut egui_kittest::Harness<'_, WordApp>| {
-        let ctx = h.ctx.clone();
-        let mut raw = std::mem::take(h.input_mut());
-        h.state_mut().raw_input_hook(&ctx, &mut raw);
-        *h.input_mut() = raw;
         h.step();
     };
     let pos = h.get_by_label("Add a source…").rect().center();
     let (req, _rx) = crate::control::ControlRequest::new("ui.click", json!({"x": pos.x, "y": pos.y}));
     let ctx = h.ctx.clone();
-    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), crate::control::Outcome::Done(_)));
+    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), craft::automation::control::Reply::AfterInput));
     for _ in 0..20 {
         frame(&mut h);
     }
@@ -2667,17 +2613,13 @@ fn a_control_click_on_reject_all_tells_the_assistant_nothing() {
     ask(&mut a, "Use digits", None);
     let mut h = harness(a);
     let frame = |h: &mut egui_kittest::Harness<'_, WordApp>| {
-        let ctx = h.ctx.clone();
-        let mut raw = std::mem::take(h.input_mut());
-        h.state_mut().raw_input_hook(&ctx, &mut raw);
-        *h.input_mut() = raw;
         h.step();
     };
     h.run_steps(3);
     let pos = h.get_by_label("Reject all").rect().center();
     let (req, _rx) = crate::control::ControlRequest::new("ui.click", json!({"x": pos.x, "y": pos.y}));
     let ctx = h.ctx.clone();
-    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), crate::control::Outcome::Done(_)));
+    assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &req), craft::automation::control::Reply::AfterInput));
     for _ in 0..20 {
         frame(&mut h);
     }

@@ -461,14 +461,7 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let (mut app, _tx) = pending();
         cancel(&mut app);
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1000.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            app,
-        );
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1000.0)).build_eframe(move |_| app);
         h.run_steps(5);
         assert!(h.query_by_label("On-device").is_some());
         assert!(h.query_by_label("Audio stays here. No API key.").is_some());
@@ -575,34 +568,31 @@ mod tests {
     }
 
     #[test]
-    fn control_click_cannot_transcribe_the_locally_held_recording() {
+    fn control_clicks_cannot_transcribe_or_change_the_backend() {
         use egui_kittest::kittest::Queryable;
         let (mut app, _tx) = pending();
         app.assist.voice.active.as_mut().unwrap().phase = Phase::Ready(Arc::new(vec![1, 2, 3]));
         let settings = PathBuf::from("/tmp/wordcraft-voice-test-settings-not-used");
         app.services.settings_dir = Some(settings.clone());
         app.assist.voice.model = Some((settings, true));
-        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            app,
-        );
+        let mut harness = crate::test_harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(move |_| app);
+        let control_click = |h: &mut egui_kittest::Harness<'_, WordApp>, label| {
+            let pos = h.get_by_label(label).rect().center();
+            let (request, _reply) = crate::control::ControlRequest::new("ui.click", serde_json::json!({"x": pos.x, "y": pos.y}));
+            let ctx = h.ctx.clone();
+            assert!(matches!(crate::control::handle(h.state_mut(), &ctx, &request), craft::automation::control::Reply::AfterInput));
+            h.run_steps(20);
+        };
         harness.run_steps(5);
-        let pos = harness.get_by_label("Finish").rect().center();
-        let (request, _reply) = crate::control::ControlRequest::new("ui.click", serde_json::json!({"x": pos.x, "y": pos.y}));
-        let ctx = harness.ctx.clone();
-        assert!(matches!(crate::control::handle(harness.state_mut(), &ctx, &request), crate::control::Outcome::Done(_)));
-        for _ in 0..20 {
-            let mut input = std::mem::take(harness.input_mut());
-            harness.state_mut().raw_input_hook(&ctx, &mut input);
-            *harness.input_mut() = input;
-            harness.step();
-        }
+        control_click(&mut harness, "Finish");
         assert!(matches!(harness.state().assist.voice.active.as_ref().map(|a| &a.phase), Some(Phase::Ready(_))));
         assert!(harness.state().assist.voice.notice.as_ref().is_some_and(|notice| notice.contains("click its controls yourself")));
+
+        harness.get_by_label("On-device").click();
+        harness.run_steps(5);
+        control_click(&mut harness, "OpenAI API (paid)");
+        assert!(harness.state().assist.voice.active.as_ref().is_some_and(|current| current.backend == Backend::Local));
+        assert!(harness.query_by_label("OpenAI API (paid)").is_none(), "the injected choice reached and closed its menu");
     }
 
     #[test]
@@ -697,14 +687,7 @@ mod tests {
         ])));
         app.session.view.assistant_pane = true;
         let original = app.session.doc.plain_text(wordcraft_doc::StoryRef::Body);
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 1000.0)).with_pixels_per_point(1.0).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            app,
-        );
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1000.0)).with_pixels_per_point(1.0).build_eframe(move |_| app);
         h.input_mut().max_texture_side = Some(8192);
         let frames = |h: &mut egui_kittest::Harness<'_, WordApp>| {
             for _ in 0..6 {

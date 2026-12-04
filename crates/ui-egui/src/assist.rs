@@ -66,6 +66,8 @@ pub(crate) const FOCUS_FRAMES: u8 = 3;
 #[derive(Default)]
 pub(crate) struct AssistState {
     pub(crate) voice: voice::State,
+    /// The selected-text action supplied by the local web server.
+    pub(crate) local: crate::local_assistant::State,
     /// The conversation, once one started: kept when it ends, so the pane still shows it.
     pub(crate) conversation: Option<Conversation>,
     /// The assistants offered, as last asked ([`wordcraft_assist::offers::offers`]).
@@ -1022,7 +1024,7 @@ pub(crate) fn start_draft(app: &mut WordApp) {
 
 /// A writing action as a menu item, greyed out with the reason in its tooltip.
 fn action_item(ui: &mut egui::Ui, app: &mut WordApp, label: &str, id: &str, params: Value) {
-    let on = crate::widgets::enabled(app, id);
+    let on = crate::app::command_board::command_enabled(app, id);
     let mut r = ui.add_enabled(on, crate::rtl::menu_item(ui, tl!(label), "", 0.0));
     if let Some(why) = app.session.why_disabled(id) {
         r = r.on_disabled_hover_text(tl!(why));
@@ -1036,7 +1038,11 @@ fn action_item(ui: &mut egui::Ui, app: &mut WordApp, label: &str, id: &str, para
 /// The writing actions (#18) as menu items: the mini toolbar's Assistant menu and the
 /// right-click menu's. Draft asks what to write in the pane's prompt box.
 pub(crate) fn action_items(ui: &mut egui::Ui, app: &mut WordApp) {
-    let on = crate::widgets::enabled(app, "assist.draft");
+    if app.services.local_assistant.is_some() {
+        action_item(ui, app, "Open Assistant for Rewrite…", "assist.pane", json!({"value": true}));
+        return;
+    }
+    let on = crate::app::command_board::command_enabled(app, "assist.draft");
     let mut r = ui.add_enabled(on, crate::rtl::menu_item(ui, tl!("Draft…"), "", 0.0));
     if let Some(why) = app.session.why_disabled("assist.draft") {
         r = r.on_disabled_hover_text(tl!(why));
@@ -1046,7 +1052,7 @@ pub(crate) fn action_items(ui: &mut egui::Ui, app: &mut WordApp) {
         ui.close();
     }
     action_item(ui, app, "Rewrite", "assist.rewrite", json!({}));
-    let tones = crate::widgets::enabled(app, "assist.rewrite");
+    let tones = crate::app::command_board::command_enabled(app, "assist.rewrite");
     ui.add_enabled_ui(tones, |ui| {
         ui.menu_button(tl!("Rewrite in a Tone"), |ui| {
             crate::rtl::root(ui, |ui| {

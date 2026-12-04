@@ -1,25 +1,25 @@
 # MCP server
 
-> **Last updated:** 2026-10-31 · Delivery review fixes for #2596: unknown outcomes are not replayed, including image exports to a path; invalid UTF-8 returns a parse error without stopping later requests.
+> **Last updated:** 2026-11-20 · `wordcraft-cli mcp` starts only with both `--automation-read-root` and `--automation-write-root`, and `--connect` is refused until the desktop app confines its control channel (#7124, shared rule 18). Earlier: The bridge authenticates once per connection with the control token (`WORDCRAFT_CONTROL_TOKEN` or the app's token file). Earlier: The protocol core is the shared `craft-mcp-server` crate (#778); `click` and `key` list every argument they accept. Earlier: Keep the complete `type_text` description in one tool-table row; behavior wording unchanged. Delivery review fixes for #2596: unknown outcomes are not replayed, including image exports to a path; invalid UTF-8 returns a parse error without stopping later requests.
 
 WordCraft speaks the [Model Context Protocol](https://modelcontextprotocol.io) over stdio, and
 over Streamable HTTP for agents on other machines ([MCP over HTTP](#mcp-over-http)), so Claude
 and other agents can write and edit documents.
 
 ```sh
-wordcraft-cli mcp                          # headless session (no window)
-wordcraft --control 7981 &                 # or: drive the running app…
-wordcraft-cli mcp --connect 127.0.0.1:7981 # …including clicks, keys and screenshots
+wordcraft-cli mcp --automation-read-root /work/project --automation-write-root /work/project/out
 ```
 
-Claude Code: `claude mcp add wordcraft -- wordcraft-cli mcp`.
+Claude Code: `claude mcp add wordcraft -- wordcraft-cli mcp --automation-read-root /work/project --automation-write-root /work/project/out`.
 
-With `--connect`, the bridge sends the app's control key, which it reads from
-`WORDCRAFT_CONTROL_KEY` or from the key file the app writes at start. It sends the key only to
-loopback addresses; see [Keys](control-protocol.md#keys). The bridge serves even when the app
-isn't open yet: tool calls return "not reachable … will retry on each call" and succeed once the
-app's port opens (#4078), so a client that starts before WordCraft doesn't lose the server for
-its whole session.
+The server runs a headless session (no window) and starts only with both roots: see
+[Confining file access](#confining-file-access). Without them it stops with an error naming the
+two flags (shared rule 18, #7124).
+
+For a shared desktop document, run `wordcraft-cli mcp --connect 127.0.0.1:PORT`
+with the invite key in `WORDCRAFT_CONTROL_KEY`. The invitation assigns a participant role
+and sets that participant’s file grants. The bridge authenticates before serving requests.
+Owner credentials are available to local scripts through `wordcraft-cli call`.
 
 ## MCP over HTTP
 
@@ -80,6 +80,17 @@ On stdio, an invalid UTF-8 request line returns JSON-RPC parse error `-32700`. I
 the backend, and the server continues with the next line instead of substituting characters
 in text or paths.
 
+The protocol core (framing, lifecycle, `tools/*`, `resources/*`) is the shared `craft-mcp-server`
+crate; WordCraft supplies the tools, resources and instructions. What that means for a client:
+
+- A request line over 1 MiB gets `-32600` "request too large" and the server keeps serving.
+- A JSON-RPC batch holds at most 1000 messages; a larger one gets `-32600` "batch too large".
+- A `tools/call` whose arguments do not match the tool's schema (a missing required argument, an
+  argument the tool does not list, or one of the wrong type) or that names an unknown tool returns
+  a tool result with `isError: true` naming the problem, not a JSON-RPC error.
+- `resources/read` with no `uri` is `-32002` (unknown resource), like any unknown `uri`.
+- `initialize` reports `listChanged: false` for tools and resources; `prompts/list` is empty.
+
 ## Scripts from the command line
 
 `wordcraft-cli run --script job.json` (`--script -` reads standard input) runs the commands in a
@@ -97,8 +108,9 @@ PDF in one run without a window:
 `file` (a document to open) and `template` are optional, and `--file` / `--template` on the command
 line win. A command is `{"command": id, "params": {…}}` or just the id. `save` is a path or a list;
 each output's format follows its extension. Relative `file` and `save` paths resolve against the
-script's folder (the working folder for stdin). `--cmd` flags run after the script's commands and
-`--save` after its outputs. The run starts with one open document. `file.new` and `file.open`
+script's folder (the working folder for stdin). `--cmd` flags run after the script's commands.
+Repeat `--save OUT` to write additional outputs in command-line order, after the script's outputs.
+Each `--save` requires a path. The run starts with one open document. `file.new` and `file.open`
 open another one and make it active; later commands and the saves work on the active document.
 `view.switchWindows` lists the open documents (with `--print` their ids show), and
 `view.switchWindows={"id": n}` makes one active. A failing command stops the run with `command N (id): …` and exit
@@ -108,7 +120,7 @@ status 1, and nothing is saved. Every output is checked (known extension, folder
 
 Tracked changes and comments are recorded under the session's user name ("WordCraft User" by
 default). Name the agent so reviewers can tell its edits from people's: start the headless server
-with `wordcraft-cli mcp --author "Claude (copyedit)"`, or run
+with `wordcraft-cli mcp --automation-read-root DIR --automation-write-root DIR --author "Claude (copyedit)"`, or run
 `file.setAuthor {"name": "Claude (copyedit)"}`. Turn tracking on explicitly with
 `review.trackChanges {"value": true}`; without `value` it toggles, which turns tracking *off* in
 a document that was saved with it on. `wordcraft-cli run` takes `--author` too.
@@ -144,8 +156,8 @@ config works across the suite) keep the agent to the folders you give it:
   the name it is given, so that name must be inside the write root as well as what it leads to:
   a link outside the root pointing in is refused (#3735).
 - Read and write access are separate. Give the same folder twice for both; a root left out grants
-  none of its access (with only `--automation-read-root`, nothing can be written to disk). Without
-  either flag nothing changes.
+  none of its access at the engine level. `wordcraft-cli mcp` needs both flags and refuses to start
+  with one or neither.
 - A path is made absolute against the server's working directory, then its links are followed: a
   file (or folder) link that leads out of a root is outside it. For a file that doesn't exist yet,
   its nearest existing folder's links are followed and the rest must be plain names, so `..` below a
@@ -159,9 +171,9 @@ config works across the suite) keep the agent to the folders you give it:
 - The roots must be existing folders; a missing one stops the server with an error. Each flag is
   given once (`--flag <dir>` or `--flag=<dir>`).
 
-The flags confine the headless server; `--connect` with them is an error, since the server would
-otherwise talk to an app that isn't confined. WordCraft's desktop app has no equivalent flags yet,
-so a running app (`wordcraft --control`) is not confined.
+The flags confine the headless server. WordCraft's desktop app has no equivalent flags yet, so a
+running app (`wordcraft --control`) is not confined, and `--connect` is refused, with the flags or
+without (#3695, #5819).
 
 What the roots do not cover: commands that take no path (`text.insert`, `execute` of anything that
 works on the open document) can still read and change that document, and `get_text` and
@@ -223,16 +235,13 @@ test source in File › Options › Language and on the bar's Install.
 | `new_document` | blank, sample, letter, resume, report; opens beside the open documents |
 | `open_document` / `save_document` | docx, doc (open only), odt, rtf, html, md, tex, txt, json; save also pdf, png |
 | `list_documents` | the open documents: `id`, `title`, `path`, `dirty`, `active` |
-| `type_text` | type at the caret (`paragraphs: true` splits lines into paragraphs: one undo
-  step; each break is the Enter it stands for, so AutoFormat and AutoCorrect run and a
-  one-line control refuses; at most 10,000 lines — the cap is `text.insert`'s own, so a
-  control-channel or CLI call is held to it too) |
+| `type_text` | type at the caret (`paragraphs: true` splits lines into paragraphs: one undo step; each break is the Enter it stands for, so AutoFormat and AutoCorrect run and a one-line control refuses; at most 10,000 lines — the cap is `text.insert`'s own, so a control-channel or CLI call is held to it too) |
 | `select_text` | select the n-th occurrence of some text |
-| `get_text` / `inspect_document` | read the document back (verify without screenshots); `inspect_document` gives each block's `id` and the document's `version` |
+| `get_text` / `inspect_document` | read the document back (verify without screenshots); `inspect_document` gives each block's `id` and the document's `version`; a header or footer's `fields` mark those with `perPage` (PAGE, NUMPAGES, STYLEREF…), whose stored result isn't what every page shows (`render_page` shows that); `fieldsTruncated` means a part has more than the 200 listed; a field kept as a range (a TOC, a bibliography) gives at most 2000 characters of its result, with `resultTruncated` when it has more |
 | `get_changes` | what changed after a version, by people or other agents (see [Following changes](#following-changes)) |
 | `render_page` | a page as PNG |
 | `parity` | feature coverage |
-| `screenshot`, `click`, `key`, `ui_inspect` | app only (`--connect`) |
+| `screenshot`, `click`, `key`, `ui_inspect` | desktop owner control only |
 | `room` | share the document the app's window shows with other agents, and hand out their keys: `{action: "share" \| "invite" \| "revoke" \| "role" \| "participants" \| "stop", name?, role?, files?, key?, remote?, expiresIn?, uses?}` (app only; see [Shared documents](#shared-documents)) |
 
 ### Several documents
