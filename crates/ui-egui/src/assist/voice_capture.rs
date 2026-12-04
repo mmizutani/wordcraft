@@ -42,6 +42,14 @@ impl Recording {
         Ok(Self { control, cancelled, result, ended: false })
     }
 
+    #[cfg(test)]
+    pub(super) fn completed(answer: Result<Vec<u8>, String>) -> Self {
+        let (control, _) = mpsc::channel();
+        let (sender, result) = mpsc::channel();
+        sender.send(answer).unwrap();
+        Self { control, cancelled: Arc::new(AtomicBool::new(false)), result, ended: false }
+    }
+
     pub(super) fn stop(&self) {
         let _ = self.control.send(Control::Stop);
     }

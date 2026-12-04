@@ -5,13 +5,10 @@ use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
 #[cfg(not(target_arch = "wasm32"))]
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, TryRecvError},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Receiver, TryRecvError},
 };
 
 pub(crate) const YOURS: &str = "Only you can control microphone dictation: click its controls yourself.";
@@ -22,8 +19,6 @@ pub(crate) struct State {
     active: Option<Active>,
     #[cfg(not(target_arch = "wasm32"))]
     backend: Backend,
-    #[cfg(not(target_arch = "wasm32"))]
-    model: Option<(PathBuf, bool)>,
     #[cfg(not(target_arch = "wasm32"))]
     installing: Option<Task<()>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -124,7 +119,6 @@ pub(crate) fn tick(app: &mut WordApp) {
     {
         if let Some(result) = app.assist.voice.installing.as_ref().and_then(Task::poll) {
             app.assist.voice.installing = None;
-            app.assist.voice.model = None;
             app.assist.voice.notice = Some(match result {
                 Ok(()) => {
                     app.assist.voice.repair = false;
@@ -150,19 +144,11 @@ fn context(app: &WordApp) -> (Option<wordcraft_engine::room::Role>, String, Opti
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn model_ready(app: &mut WordApp) -> bool {
-    let Some(settings) = app.services.settings_dir.as_ref() else { return false };
-    // Probe once per settings location; installation invalidates this cached metadata.
-    if app.assist.voice.model.as_ref().is_none_or(|(at, _)| at != settings) {
-        app.assist.voice.model = Some((settings.clone(), wordcraft_assist::voice_model::installed(settings)));
-    }
-    app.assist.voice.model.as_ref().is_some_and(|(_, ready)| *ready)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn available(app: &mut WordApp, backend: Backend) -> Result<(), String> {
+fn available(app: &WordApp, backend: Backend) -> Result<(), String> {
     match backend {
-        Backend::Local if !model_ready(app) => Err(tl!("Download the local voice model first, or explicitly choose OpenAI API (paid).").into()),
+        Backend::Local if !app.services.settings_dir.as_deref().is_some_and(wordcraft_assist::voice_model::installed) => {
+            Err(tl!("Download the local voice model first, or explicitly choose OpenAI API (paid).").into())
+        }
         Backend::OpenAi if !wordcraft_assist::chatgpt::voice_configured() => {
             Err(tl!("Set WORDCRAFT_OPENAI_API_KEY before starting WordCraft to use paid OpenAI transcription.").into())
         }
@@ -355,6 +341,13 @@ fn command(app: &mut WordApp, id: &str, params: Value) {
     }
 }
 
+fn status_label(ui: &mut egui::Ui, text: egui::RichText, announce: bool) {
+    let label = ui.label(text);
+    if announce {
+        ui.ctx().accesskit_node_builder(label.id, |node| node.set_live(egui::accesskit::Live::Polite));
+    }
+}
+
 pub(crate) fn controls(app: &mut WordApp, ui: &mut egui::Ui, color: egui::Color32) {
     #[cfg(not(target_arch = "wasm32"))]
     if super::desktop(app) {
@@ -380,7 +373,8 @@ pub(crate) fn controls(app: &mut WordApp, ui: &mut egui::Ui, color: egui::Color3
             }
         });
         let backend = app.assist.voice.active.as_ref().map(|a| a.backend).unwrap_or(app.assist.voice.backend);
-        let local_ready = model_ready(app);
+        let available = available(app, backend);
+        let local_ready = backend == Backend::Local && available.is_ok();
         if backend == Backend::OpenAi {
             ui.label(
                 egui::RichText::new(tl!("Finish sends this recording to OpenAI for paid transcription. There is no automatic cloud fallback."))
@@ -398,6 +392,10 @@ pub(crate) fn controls(app: &mut WordApp, ui: &mut egui::Ui, color: egui::Color3
             });
         } else {
             if backend == Backend::Local && (!local_ready || app.assist.voice.repair) {
+                if !local_ready && app.services.settings_dir.is_some() {
+                    // A manual install changes the file without sending the pane an event.
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                }
                 let label = if local_ready { tl!("Download again (148 MB)") } else { tl!("Download from Hugging Face (148 MB)") };
                 let button = ui
                     .add_enabled(!active(app) && app.services.settings_dir.is_some(), egui::Button::new(label))
@@ -419,10 +417,9 @@ pub(crate) fn controls(app: &mut WordApp, ui: &mut egui::Ui, color: egui::Color3
                     tl!("Discard transcript"),
                 ),
             });
-            let available = available(app, backend);
             ui.horizontal_wrapped(|ui| {
                 if let Some((status, can_finish, cancel_label)) = phase {
-                    ui.label(egui::RichText::new(status).small().color(color));
+                    status_label(ui, egui::RichText::new(status).small().color(color), app.assist.voice.notice.is_none());
                     if ui.add_enabled(can_finish && available.is_ok(), egui::Button::new(tl!("Finish"))).clicked() {
                         command(app, "assist.voice.finish", json!({}));
                     }
@@ -448,13 +445,14 @@ pub(crate) fn controls(app: &mut WordApp, ui: &mut egui::Ui, color: egui::Color3
     #[cfg(target_arch = "wasm32")]
     ui.label(egui::RichText::new(tl!("Microphone dictation needs the desktop app.")).small().color(color));
     if let Some(notice) = &app.assist.voice.notice {
-        ui.label(egui::RichText::new(notice).small().color(color));
+        status_label(ui, egui::RichText::new(notice).small().color(color), true);
     }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn the_pane_defaults_to_on_device_dictation_without_an_api_key() {
@@ -512,25 +510,70 @@ mod tests {
         }
     }
 
-    #[test]
-    fn transcription_failure_keeps_the_typed_draft() {
-        let (mut app, tx) = pending();
-        tx.send(Err("No speech was recognized".into())).unwrap();
-        tick(&mut app);
-        assert_eq!(app.assist.prompt, "Typed draft");
-        assert_eq!(app.assist.voice.notice.as_deref(), Some("No speech was recognized"));
-        assert!(matches!(app.assist.voice.active.as_ref().map(|a| &a.phase), Some(Phase::Ready(_))));
+    fn assert_announcement(h: &egui_kittest::Harness<'_, WordApp>, text: &str) {
+        use egui::accesskit::{Live, Role};
+        use egui_kittest::kittest::{NodeT, Queryable};
+
+        let announcement = h.query_by(|node| node.role() == Role::Label && node.data().live() == Some(Live::Polite));
+        assert_eq!(announcement.and_then(|node| node.accesskit_node().value()), Some(text.to_owned()));
     }
 
     #[test]
-    fn recording_at_the_limit_waits_locally_for_finish() {
-        let (mut app, _tx) = pending();
-        app.assist.voice.active.as_mut().unwrap().phase = Phase::Ready(Arc::new(vec![1, 2, 3]));
-        tick(&mut app);
+    fn transcription_failure_announces_the_error_and_keeps_the_typed_draft() {
+        let (app, tx) = pending();
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1000.0)).build_eframe(move |_| app);
+        h.run_steps(5);
+        tx.send(Err("No speech was recognized".into())).unwrap();
+        h.run_steps(2);
+        let app = h.state();
+        assert_eq!(app.assist.prompt, "Typed draft");
+        assert_eq!(app.assist.voice.notice.as_deref(), Some("No speech was recognized"));
+        assert!(matches!(app.assist.voice.active.as_ref().map(|a| &a.phase), Some(Phase::Ready(_))));
+        assert_announcement(&h, "No speech was recognized");
+    }
+
+    #[test]
+    fn recording_at_the_limit_announces_that_it_is_waiting_for_finish() {
+        let (app, _tx) = pending();
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1000.0)).build_eframe(move |_| app);
+        h.run_steps(5);
+        h.state_mut().assist.voice.active.as_mut().unwrap().phase =
+            Phase::Recording(super::super::voice_capture::Recording::completed(Ok(vec![1, 2, 3])));
+        h.run_steps(2);
+        let app = h.state();
         assert!(matches!(app.assist.voice.active.as_ref().map(|a| &a.phase), Some(Phase::Ready(wav)) if wav.as_slice() == [1, 2, 3]));
         assert_eq!(app.assist.prompt, "Typed draft");
+        assert_announcement(&h, "Recording stopped. Choose Finish to transcribe.");
+        cancel(h.state_mut());
+        assert!(!active(h.state()));
+    }
+
+    fn put_model_metadata_fixture(settings: &std::path::Path) -> std::io::Result<()> {
+        let path = wordcraft_assist::voice_model::path(settings);
+        let folder = path.parent().ok_or_else(|| std::io::Error::other("missing voice model folder"))?;
+        std::fs::create_dir(folder)?;
+        // Only the file size is probed here. Inference verifies the real model's digest.
+        std::fs::File::create_new(path)?.set_len(147_951_465)
+    }
+
+    #[test]
+    fn an_open_pane_detects_a_manually_installed_model() {
+        use egui_kittest::kittest::Queryable;
+
+        let settings = std::env::temp_dir().join(format!("wordcraft-test-voice-refresh-{}", std::process::id()));
+        std::fs::create_dir(&settings).unwrap();
+        let (mut app, _tx) = pending();
         cancel(&mut app);
-        assert!(!active(&app));
+        app.services.settings_dir = Some(settings.clone());
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1000.0)).build_eframe(move |_| app);
+        h.run_steps(5);
+        assert!(h.query_by_label("Download from Hugging Face (148 MB)").is_some());
+
+        put_model_metadata_fixture(&settings).unwrap();
+        h.run_steps(3);
+        let ready = h.query_by_label("Start dictation").is_some();
+        std::fs::remove_dir_all(&settings).unwrap();
+        assert!(ready, "the open pane offers dictation after the model is copied");
     }
 
     #[test]
@@ -572,9 +615,10 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let (mut app, _tx) = pending();
         app.assist.voice.active.as_mut().unwrap().phase = Phase::Ready(Arc::new(vec![1, 2, 3]));
-        let settings = PathBuf::from("/tmp/wordcraft-voice-test-settings-not-used");
+        let settings = std::env::temp_dir().join(format!("wordcraft-test-voice-control-{}", std::process::id()));
+        std::fs::create_dir(&settings).unwrap();
+        put_model_metadata_fixture(&settings).unwrap();
         app.services.settings_dir = Some(settings.clone());
-        app.assist.voice.model = Some((settings, true));
         let mut harness = crate::test_harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(move |_| app);
         let control_click = |h: &mut egui_kittest::Harness<'_, WordApp>, label| {
             let pos = h.get_by_label(label).rect().center();
@@ -593,6 +637,7 @@ mod tests {
         control_click(&mut harness, "OpenAI API (paid)");
         assert!(harness.state().assist.voice.active.as_ref().is_some_and(|current| current.backend == Backend::Local));
         assert!(harness.query_by_label("OpenAI API (paid)").is_none(), "the injected choice reached and closed its menu");
+        std::fs::remove_dir_all(&settings).unwrap();
     }
 
     #[test]
@@ -616,7 +661,7 @@ mod tests {
     fn paid_choice_is_available_without_a_local_model_and_never_starts_work() {
         let (mut app, _tx) = pending();
         cancel(&mut app);
-        assert!(!model_ready(&mut app));
+        assert!(available(&app, Backend::Local).is_err());
         app.run("assist.voice.backend", json!({"backend":"openai"})).unwrap();
         assert!(app.assist.voice.backend == Backend::OpenAi);
         assert!(!active(&app));
@@ -635,11 +680,10 @@ mod tests {
     }
 
     #[test]
-    fn model_download_can_be_cancelled_and_success_invalidates_the_probe() {
+    fn model_download_reports_cancellation_or_success_without_changing_the_draft() {
         for cancelled in [true, false] {
             let (mut app, _tx) = pending();
             cancel(&mut app);
-            app.assist.voice.model = Some((PathBuf::from("unused"), false));
             let (tx, result) = mpsc::channel();
             let flag = Arc::new(AtomicBool::new(false));
             app.assist.voice.installing = Some(Task { result, cancelled: Arc::clone(&flag) });
@@ -652,7 +696,9 @@ mod tests {
             }
             tick(&mut app);
             assert!(app.assist.voice.installing.is_none());
-            assert_eq!(app.assist.voice.model.is_none(), !cancelled);
+            let expected =
+                if cancelled { "Voice model download cancelled." } else { "The local voice model is ready. Audio will stay on this device." };
+            assert_eq!(app.assist.voice.notice.as_deref(), Some(expected));
             assert_eq!(app.assist.prompt, "Typed draft");
         }
     }
